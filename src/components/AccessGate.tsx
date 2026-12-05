@@ -14,11 +14,12 @@ export function AccessGate({ onUnlocked }: AccessGateProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code.trim() || busy) return;
+    const trimmed = code.trim();
+    if (!trimmed || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await studioApi.unlockApp(code.trim());
+      const res = await studioApi.unlockApp(trimmed);
       if (res.unlocked) {
         setCode('');
         onUnlocked();
@@ -26,6 +27,7 @@ export function AccessGate({ onUnlocked }: AccessGateProps) {
         setError('Invalid access code.');
       }
     } catch (err) {
+      // Prefer the server message (rate-limit / wrong code) so the user knows why it failed.
       setError(err instanceof Error ? err.message : 'Unable to verify access code.');
     } finally {
       setBusy(false);
@@ -44,7 +46,7 @@ export function AccessGate({ onUnlocked }: AccessGateProps) {
               Nexora AI · Access Lock
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Enter your secret access code to open Nexora AI &amp; JARVIS AI Ultra Pro Max.
+              Enter your secret access code to open Nexora AI & JARVIS AI Ultra Pro Max.
             </p>
           </div>
         </div>
@@ -53,7 +55,8 @@ export function AccessGate({ onUnlocked }: AccessGateProps) {
           <div className="relative">
             <input
               type={showCode ? 'text' : 'password'}
-              inputMode="numeric"
+              inputMode="text"
+              autoComplete="current-password"
               autoFocus
               value={code}
               onChange={(e) => setCode(e.target.value)}
