@@ -33,7 +33,16 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
       - name: Build web app
-        run: npm run build
+        env:
+          # Public API origin only (not a secret). Set in repo Actions Variables.
+          # Example: https://nexora.example.com
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          echo "VITE_API_BASE_URL length: ${#VITE_API_BASE_URL}"
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "WARNING: VITE_API_BASE_URL is empty. APK will use relative /api paths and will not reach a remote backend."
+          fi
+          npm run build
       - name: Install Capacitor tooling
         run: npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
       - name: Generate Android wrapper
