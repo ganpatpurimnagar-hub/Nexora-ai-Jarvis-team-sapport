@@ -1,72 +1,87 @@
 # Nexora AI · JARVIS AI Team Studio (Support)
 
-Multi-agent AI collaboration studio for Nexora AI + JARVIS AI Ultra Pro Max.
+Multi-agent AI collaboration studio for **Nexora AI** + **JARVIS AI Ultra Pro Max**.
 
-## Status (after repair – Dec 2025)
+## Design goal
 
-- Dependency conflict (vite ↔ esbuild) **fixed**
-- TypeScript config improved for server + client
-- Vite config updated for ESM / Vite 8+ compatibility
-- `bun install` / `npm install` succeeds
-- `tsc --noEmit` (lint) passes
-- `vite build` succeeds
-- Server starts cleanly (`tsx server.ts`)
+Download the project → install once → put only your keys in `.env` → run.  
+No extra code changes needed for normal use.
 
-## Quick start
+## Quick start (only these steps)
 
 ```bash
 git clone https://github.com/ganpatpurimnagar-hub/Nexora-ai-Jarvis-team-sapport.git
 cd Nexora-ai-Jarvis-team-sapport
 
-# Install (either works)
-bun install
-# or
+# 1. Install dependencies (one time)
 npm install --legacy-peer-deps
+# or: bun install
 
-# Create env file
+# 2. Create env file and put ONLY your keys
 cp .env.example .env
-# Edit .env and add at least:
-# GEMINI_API_KEY=your_key_here
+# Open .env and fill at least:
+#   GEMINI_API_KEY=your_google_gemini_key
+# Optional but recommended on first run:
+#   APP_ACCESS_CODE=1234          (or any code you want)
 
-# Run in development
-bun run dev
-# or
+# 3. Start
 npm run dev
+# or: bun run dev
 ```
 
-Open **http://localhost:3000** (or the port shown in the terminal).
+Open **http://localhost:3000**
 
-### Unlock the app
-The studio is protected by an access code gate.
-- If you previously set a code, use that.
-- On first run a default hash is seeded. You can change it later from inside the app (Settings) or by setting `APP_ACCESS_CODE` in `.env` before the first start.
+### Unlock screen
+- If you set `APP_ACCESS_CODE` in `.env` **before first start**, use that code.
+- If you left it empty, a default hash is seeded. You can change the code later from inside the app (Settings).
 
-### Production build
+### Production
 ```bash
-bun run build
-NODE_ENV=production bun run start
+npm run build
+NODE_ENV=production npm start
 ```
 
-## Required secrets
+## What you need to put in `.env`
 
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `GEMINI_API_KEY` | Yes (for AI) | Google Gemini API key |
-| `XAI_API_KEY` | Optional | xAI / Grok models |
+| Variable | Required? | Purpose |
+|----------|-----------|---------|
+| `GEMINI_API_KEY` | **Yes** (for AI) | Google Gemini API key |
+| `APP_ACCESS_CODE` | Recommended on first run | Your unlock / access code |
+| `XAI_API_KEY` | Optional | xAI Grok models |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Optional | GitHub OAuth |
-| `APP_ACCESS_CODE` | Optional | Sets initial unlock code |
-| `PORT` | Optional | Default 3000 |
-| `DB_PATH` | Optional | SQLite location |
+| `PORT` | Optional | Default `3000` |
+| `DB_PATH` | Optional | Default `./data/jarvis_studio.db` |
+
+Never commit the real `.env` file (it is already in `.gitignore`).
 
 ## Scripts
 
-- `dev` / `start` – run the full server (Express + Vite middleware)
-- `build` – production frontend build
-- `lint` – TypeScript check (`tsc --noEmit`)
-- `clean` – remove dist
+| Command | What it does |
+|---------|--------------|
+| `npm run dev` / `bun run dev` | Start full app (Express + Vite) |
+| `npm run build` | Production frontend build |
+| `npm start` | Run server (use after build or for prod) |
+| `npm run lint` | TypeScript check |
+| `npm run clean` | Remove `dist` |
 
-## Notes
+## Repair status (Dec 2025 / 2026)
 
-- This is a **web application**, not an Android APK project.
-- Better-sqlite3 is used for local persistence (`./data/jarvis_studio.db`).
-- Never commit real API keys or `.env` files.
+Already done:
+- vite ↔ esbuild dependency conflict fixed
+- TypeScript config fixed for server + client
+- Vite config fixed for ESM / Vite 8
+- `.env.example` and README made for “download → put keys → run”
+- Access gate, security redaction, Nexora + JARVIS assistants, support team flows kept intact
+
+This is a **web application** (not an Android APK).  
+Local data is stored in SQLite at `./data/jarvis_studio.db`.
+
+## If something fails after download
+
+1. Delete `node_modules` and lock files, then reinstall:
+   ```bash
+   rm -rf node_modules package-lock.json
+   npm install --legacy-peer-deps
+   ```
+2. Make sure `GEMINI_API_KEY` is present in `.env`.
+3. If unlock code is unknown, set `APP_ACCESS_CODE=yourcode` in `.env`, delete the `data/` folder, and start again (this reseeds the access hash).
