@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS AI Team Studio",
+  "description": "Multi-agent AI collaboration studio for creating custom Gemini and Grok assistants, orchestrating AI-to-AI discussions, and managing JARVIS AI Ultra Pro Max development.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
