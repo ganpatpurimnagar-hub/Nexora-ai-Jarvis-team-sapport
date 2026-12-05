@@ -35,7 +35,7 @@ jobs:
       - name: Build web app
         run: npm run build
       - name: Install Capacitor tooling
-        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+        run: npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
       - name: Generate Android wrapper
         run: npx cap add android
       - name: Sync web assets
