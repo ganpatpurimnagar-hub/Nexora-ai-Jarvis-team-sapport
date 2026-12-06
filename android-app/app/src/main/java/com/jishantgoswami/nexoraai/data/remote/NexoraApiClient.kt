@@ -32,6 +32,19 @@ class NexoraApiClient(
     suspend fun checkHealth(overrideBaseUrl: String? = null): HealthResponse =
         request("GET", "/api/health", baseUrl = overrideBaseUrl)
 
+    suspend fun getProviders(): ProvidersResponse = request("GET", "/api/providers")
+    suspend fun getAssistants(): AssistantsResponse = request("GET", "/api/assistants")
+    suspend fun getTeams(): TeamsResponse = request("GET", "/api/teams")
+    suspend fun getConversations(): ConversationsResponse = request("GET", "/api/conversations")
+    suspend fun getMessages(conversationId: String): MessagesResponse =
+        request("GET", "/api/conversations/${enc(conversationId)}/messages")
+    suspend fun getFilesAndPatches(): FilesResponse = request("GET", "/api/files")
+    suspend fun getMemory(): MemoryResponse = request("GET", "/api/memory")
+    suspend fun getTasks(): TasksResponse = request("GET", "/api/tasks")
+    suspend fun getSupportTasks(): SupportTasksResponse = request("GET", "/api/support-team/tasks")
+    suspend fun getGitHubStatus(): GitHubStatus = request("GET", "/api/github/status")
+    suspend fun getAuditTrail(): AuditResponse = request("GET", "/api/audit")
+
     fun parseSseEvent(event: String, payload: String): StreamEvent = runCatching {
         when (event) {
             "user_message" -> StreamEvent.UserMessage(json.decodeFromString<ChatMessage>(payload))
