@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NexoraAI" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nexora_canvas</item>
+        <item name="android:statusBarColor">@color/nexora_surface</item>
+        <item name="android:navigationBarColor">@color/nexora_canvas</item>
+    </style>
+
+    <style name="Theme.NexoraAI.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/nexora_canvas</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.NexoraAI</item>
+    </style>
+
+    <color name="nexora_canvas">#060911</color>
+    <color name="nexora_surface">#0B111E</color>
+</resources>
