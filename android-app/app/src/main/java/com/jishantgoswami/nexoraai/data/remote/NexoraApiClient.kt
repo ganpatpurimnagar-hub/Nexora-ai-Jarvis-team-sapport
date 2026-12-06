@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,7 +27,7 @@ class NexoraApiClient(
     val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false; isLenient = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
 
-    @Serializable private data class HealthResponse(val ok: Boolean = false)
+    @Serializable data class HealthResponse(val ok: Boolean = false)
 
     suspend fun checkHealth(overrideBaseUrl: String? = null): HealthResponse =
         request("GET", "/api/health", baseUrl = overrideBaseUrl)
