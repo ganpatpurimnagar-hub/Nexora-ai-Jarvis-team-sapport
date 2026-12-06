@@ -1,36 +1,72 @@
 package com.jishantgoswami.nexoraai.data.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class ProviderConfig(val id:String="", val name:String="", val type:String="custom", val connectionType:String="manual_handoff", val endpoint:String="", val defaultModel:String="", val hasKey:Boolean=false, val keySource:String="none", val maskedKey:String="", val capabilities:List<String> = emptyList(), val limitations:String="", val manualHandoffUrl:String?=null, val supportsApi:Boolean=false, val status:String="untested", val lastError:String?=null, val lastCheckedAt:String?=null, val updatedAt:String="")
+@Serializable
 data class Assistant(val id:String="", val name:String="", val provider:String="custom", val providerId:String="", val model:String="", val reasoningLevel:String?=null, val systemPrompt:String="", val personality:String="", val communicationStyle:String="", val languagePreference:String="auto", val role:String="", val projectContext:String="", val memoryEnabled:Boolean=false, val memorySummary:String="", val toolPermissions:List<String> = emptyList(), val canCollaborate:Boolean=true, val avatarColor:String="#10F5A0", val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class TeamMember(val assistantId:String="", val role:String="", val sortOrder:Int=0, val assistant:Assistant?=null)
+@Serializable
 data class Team(val id:String="", val name:String="", val description:String="", val coordinatorId:String?=null, val sharedInstructions:String="", val sharedMemory:String="", val members:List<TeamMember> = emptyList(), val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class Conversation(val id:String="", val title:String="", val mode:String="single", val assistantId:String?=null, val assistantIds:List<String> = emptyList(), val teamId:String?=null, val maxRounds:Int=1, val discussionPaused:Boolean=false, val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class MessageAttachment(val id:String="", val name:String="", val path:String?=null, val language:String?=null, val content:String="", val size:Int=0)
+@Serializable
 data class ToolSource(val title:String="", val uri:String="")
+@Serializable
 data class ToolInvocationRecord(val tool:String="", val input:String="", val success:Boolean=false, val summary:String="", val sources:List<ToolSource> = emptyList(), val filesTouched:List<String> = emptyList(), val timestamp:String="")
+@Serializable
 data class ChatMessage(val id:String="", val conversationId:String="", val senderType:String="assistant", val assistantId:String?=null, val assistantName:String="", val roleLabel:String="", val content:String="", val attachments:List<MessageAttachment> = emptyList(), val toolInvocations:List<ToolInvocationRecord> = emptyList(), val sources:List<ToolSource> = emptyList(), val modelUsed:String="", val providerUsed:String="", val roundNumber:Int?=null, val replyToId:String?=null, val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class SubtaskItem(val id:String="", val title:String="", val description:String="", val assignedAssistantId:String?=null, val assignedAssistantName:String="", val status:String="Pending", val result:String="", val error:String?=null, val toolInvocations:List<ToolInvocationRecord> = emptyList())
+@Serializable
 data class TaskLogEntry(val timestamp:String="", val actor:String="", val message:String="", val level:String="info")
+@Serializable
 data class StudioTask(val id:String="", val title:String="", val description:String="", val assignedAssistantId:String?=null, val assignedTeamId:String?=null, val status:String="Pending", val progress:Int=0, val subtasks:List<SubtaskItem> = emptyList(), val logs:List<TaskLogEntry> = emptyList(), val result:String="", val errorInfo:String?=null, val requiredPermissions:List<String> = emptyList(), val conversationId:String?=null, val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class ProjectFile(val id:String="", val path:String="", val name:String="", val content:String="", val language:String="", val size:Int=0, val source:String="upload", val githubSha:String?=null, val branch:String?=null, val updatedAt:String="")
+@Serializable
 data class PendingPatch(val id:String="", val filePath:String="", val originalContent:String="", val proposedContent:String="", val summary:String="", val assistantId:String?=null, val assistantName:String="", val providerUsed:String?=null, val taskId:String?=null, val status:String="pending", val commitSha:String?=null, val approvedAt:String?=null, val createdAt:String="")
+@Serializable
 data class MemoryEntry(val id:String="", val scope:String="project", val scopeId:String="", val category:String="fact", val title:String="", val content:String="", val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class OfflineNote(val id:String="", val title:String="", val content:String="", val createdAt:String="")
+@Serializable
 data class OfflineLocalTask(val id:String="", val title:String="", val completed:Boolean=false, val createdAt:String="")
+@Serializable
 data class GitHubStatus(val connected:Boolean=false, val oauthConfigured:Boolean=false, val authMethod:String="none", val username:String?=null, val avatarUrl:String?=null, val selectedRepo:String="", val selectedBranch:String="", val workingBranch:String="", val projectDir:String="", val updatedAt:String?=null)
+@Serializable
 data class GitHubRepoInfo(val fullName:String="", val name:String="", val private:Boolean=false, val defaultBranch:String="main", val description:String?=null, val htmlUrl:String="")
+@Serializable
 data class GitHubBranchInfo(val name:String="", val protected:Boolean=false, val sha:String="")
+@Serializable
 data class GitHubTreeEntry(val path:String="", val name:String="", val type:String="", val size:Int?=null, val sha:String?=null)
+@Serializable
 data class AuditEntry(val id:String="", val actor:String="", val provider:String="", val action:String="", val target:String="", val status:String="proposed", val details:String="", val commitSha:String?=null, val createdAt:String="")
+@Serializable
 data class BuildWorkflowInfo(val repo:String="", val branch:String="", val detectedBuildSystem:List<String> = emptyList(), val workflows:List<WorkflowInfo> = emptyList(), val runs:List<WorkflowRunInfo> = emptyList(), val error:String?=null)
+@Serializable
 data class WorkflowInfo(val id:Long=0, val name:String="", val path:String="", val state:String="")
+@Serializable
 data class WorkflowRunInfo(val id:Long=0, val name:String="", val status:String="", val conclusion:String?=null, val headBranch:String="", val headSha:String="", val htmlUrl:String="", val createdAt:String="", val plainSummary:String="", val artifacts:List<WorkflowArtifact> = emptyList())
+@Serializable
 data class WorkflowArtifact(val id:Long=0, val name:String="", val sizeInBytes:Long=0, val expired:Boolean=false, val downloadUrl:String="")
+@Serializable
 data class SupportCodingTask(val id:String="", val instruction:String="", val clarificationQuestion:String?=null, val clarificationAnswer:String?=null, val status:String="Planning", val repo:String="", val baseBranch:String="main", val featureBranch:String="", val providerId:String="", val providerName:String="", val modelUsed:String="", val costNote:String="", val planSummary:String="", val filesInspected:List<String> = emptyList(), val intendedFiles:List<SupportProposedFile> = emptyList(), val requiresSecurityApproval:Boolean=false, val planApproved:Boolean=false, val patchIds:List<String> = emptyList(), val testChecks:List<SupportTestCheck> = emptyList(), val commitShas:List<CommitSha> = emptyList(), val prUrl:String?=null, val errorMessage:String?=null, val limitations:List<String> = emptyList(), val logs:List<SupportTaskLog> = emptyList(), val createdAt:String="", val updatedAt:String="")
+@Serializable
 data class SupportProposedFile(val path:String="", val action:String="create", val reason:String="", val securitySensitive:Boolean=false, val patchId:String?=null)
+@Serializable
 data class SupportTestCheck(val name:String="", val passed:Boolean=false, val output:String="")
+@Serializable
 data class CommitSha(val path:String="", val sha:String="")
+@Serializable
 data class SupportTaskLog(val timestamp:String="", val stage:String="", val message:String="")
+@Serializable
 data class StaticDiagnosticsResponse(val passed:Boolean=false, val summary:String="", val checks:List<SupportTestCheck> = emptyList())
+@Serializable
 data class QuickSearchResponse(val query:String="", val results:List<QuickSearchResult> = emptyList())
+@Serializable
 data class QuickSearchResult(val title:String="", val url:String="", val snippet:String="")
