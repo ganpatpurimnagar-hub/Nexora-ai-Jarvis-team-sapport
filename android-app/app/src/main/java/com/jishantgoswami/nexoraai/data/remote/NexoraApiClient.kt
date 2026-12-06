@@ -44,6 +44,35 @@ class NexoraApiClient(
     suspend fun getSupportTasks(): SupportTasksResponse = request("GET", "/api/support-team/tasks")
     suspend fun getGitHubStatus(): GitHubStatus = request("GET", "/api/github/status")
     suspend fun getAuditTrail(): AuditResponse = request("GET", "/api/audit")
+    suspend fun createConversation(
+        title: String,
+        mode: String,
+        assistantId: String? = null,
+        assistantIds: List<String> = emptyList(),
+        teamId: String? = null
+    ): ConversationMutationResponse = request(
+        "POST", "/api/conversations",
+        json.encodeToString(
+            ConversationCreateRequest.serializer(),
+            ConversationCreateRequest(title, mode, assistantId, assistantIds, teamId)
+        )
+    )
+
+    suspend fun deleteConversation(id: String): ConversationMutationResponse =
+        request("DELETE", "/api/conversations/${enc(id)}")
+
+    suspend fun clearConversation(id: String): ClearMessagesResponse =
+        request("POST", "/api/conversations/${enc(id)}/clear", "{}")
+
+    suspend fun deleteMessage(id: String): MessagesResponse =
+        request("DELETE", "/api/messages/${enc(id)}")
+
+    suspend fun summarizeConversation(id: String, saveToMemory: Boolean): SummaryResponse =
+        request(
+            "POST", "/api/conversations/${enc(id)}/summarize",
+            json.encodeToString(SummarizeRequest.serializer(), SummarizeRequest(saveToMemory))
+        )
+
 
     fun parseSseEvent(event: String, payload: String): StreamEvent = runCatching {
         when (event) {
@@ -134,6 +163,15 @@ class NexoraApiClient(
         return base + "/" + path.trimStart('/')
     }
     private fun enc(value: String) = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    @Serializable private data class ConversationCreateRequest(
+        val title: String,
+        val mode: String,
+        val assistantId: String? = null,
+        val assistantIds: List<String> = emptyList(),
+        val teamId: String? = null
+    )
+    @Serializable private data class SummarizeRequest(val saveToMemory: Boolean)
 
     @Serializable private data class StreamRequest(
         val message: String,
