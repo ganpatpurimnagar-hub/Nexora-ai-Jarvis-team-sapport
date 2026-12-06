@@ -1,8 +1,8 @@
-import { GoogleGenAI, Type, type Content, type FunctionDeclaration, type GenerateContentResponse } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type Content, type FunctionDeclaration, type GenerateContentResponse } from '@google/genai';
 import { PROVIDER_CATALOG, resolveProviderApiKey } from './db.ts';
 import { redactSecrets } from './security.ts';
 import { executeStudioTool, getAuthorizedTools, type ToolExecutionContext } from './tools.ts';
-import type { Assistant, ProviderType, ToolInvocationRecord } from '../src/types/studio.ts';
+import type { Assistant, ProviderType, ReasoningLevel, ToolInvocationRecord } from '../src/types/studio.ts';
 
 export interface ProviderMessageInput {
   role: 'user' | 'assistant';
@@ -366,10 +366,20 @@ export async function generateAssistantTurn(
       { role: 'user' as const, parts: [{ text: safeUserMessage }] },
     ];
 
-    const config: Record<string, unknown> = { systemInstruction: safeSystem };
-    if (toolsList.length > 0) {
-      config.tools = toolsList;
-    }
+    const mapReasoningToThinking = (level?: ReasoningLevel): ThinkingLevel => {
+      if (level === 'LOW') return ThinkingLevel.LOW;
+      if (level === 'MEDIUM') return ThinkingLevel.MEDIUM;
+      if (level === 'XHIGH') return ThinkingLevel.XHIGH;
+      return ThinkingLevel.HIGH;
+    };
+    const buildModelConfig = (tryModel: string): Record<string, unknown> => {
+      const cfg: Record<string, unknown> = { systemInstruction: safeSystem };
+      if (toolsList.length > 0) cfg.tools = toolsList;
+      if (tryModel === 'gemini-4-hydrogen') {
+        cfg.thinkingConfig = { thinkingLevel: mapReasoningToThinking(assistant.reasoningLevel) };
+      }
+      return cfg;
+    };
 
     let finalText = '';
     let activeModel = model;
@@ -405,7 +415,7 @@ export async function generateAssistantTurn(
             const stream = await ai.models.generateContentStream({
               model: tryModel,
               contents,
-              config,
+              config: buildModelConfig(tryModel),
             });
             for await (const chunk of stream) {
               if (abortSignal?.aborted) throw new Error('AbortError');
@@ -451,7 +461,11 @@ export async function generateAssistantTurn(
           await new Promise((r) => setTimeout(r, 1200));
         }
         try {
-          response = await ai.models.generateContent({ model: tryModel, contents, config });
+          response = await ai.models.generateContent({
+            model: tryModel,
+            contents,
+            config: buildModelConfig(tryModel),
+          });
           activeModel = tryModel;
           break;
         } catch (err) {

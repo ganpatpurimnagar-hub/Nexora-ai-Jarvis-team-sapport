@@ -479,6 +479,84 @@ export function registerGitHubRoutes(app: Express): void {
     }
   });
 
+  app.post('/api/github/import-file', async (req: Request, res: Response) => {
+    const gh = getGitHubRow();
+    const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    const branch = String(req.body?.branch || gh.selected_branch || 'grok/team-studio').trim();
+    const filePath = String(req.body?.path || '').trim().replace(/^\/+/, '');
+    if (!filePath) {
+      res.status(400).json({ error: 'File path is required.' });
+      return;
+    }
+    if (isSensitiveFilePath(filePath)) {
+      res.status(403).json({ error: 'Importing sensitive credential or keystore files is blocked.' });
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'JARVIS-AI-Team-Studio',
+    };
+    if (gh.token) headers.Authorization = `Bearer ${gh.token}`;
+
+    try {
+      const fileRes = await fetch(
+        `https://api.github.com/repos/${repo}/contents/${filePath}?ref=${encodeURIComponent(branch)}`,
+        { headers, signal: AbortSignal.timeout(12000) }
+      );
+      if (!fileRes.ok) {
+        const errText = await fileRes.text();
+        res.status(fileRes.status).json({
+          error: `GitHub API (${fileRes.status}): ${redactSecrets(errText.slice(0, 220))}`,
+        });
+        return;
+      }
+      const fileJson = (await fileRes.json()) as {
+        path?: string;
+        content?: string;
+        encoding?: string;
+        sha?: string;
+      };
+      if (fileJson.encoding !== 'base64' || !fileJson.content) {
+        res.status(400).json({ error: 'Target is not a readable text file on GitHub.' });
+        return;
+      }
+      const decoded = Buffer.from(fileJson.content, 'base64').toString('utf8');
+      const targetPath = fileJson.path || filePath;
+      const name = targetPath.split('/').pop() || targetPath;
+      const now = new Date().toISOString();
+
+      db.prepare(`
+        INSERT INTO project_files (id, path, name, content, language, size, source, github_sha, branch, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'github', ?, ?, ?)
+        ON CONFLICT(path) DO UPDATE SET
+          content = excluded.content,
+          language = excluded.language,
+          size = excluded.size,
+          source = 'github',
+          github_sha = excluded.github_sha,
+          branch = excluded.branch,
+          updated_at = excluded.updated_at
+      `).run(
+        crypto.randomUUID(),
+        targetPath,
+        name,
+        decoded,
+        detectLanguage(targetPath),
+        Buffer.byteLength(decoded, 'utf8'),
+        fileJson.sha || null,
+        branch,
+        now
+      );
+
+      const files = listProjectFiles();
+      const importedFile = files.find((f) => f.path === targetPath) || null;
+      res.json({ file: importedFile, files });
+    } catch (err) {
+      res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Failed to import GitHub file') });
+    }
+  });
+
   // Push approved patches to working branch (never main unless explicitly approved by user!)
   app.post('/api/github/prepare-commit', async (req: Request, res: Response) => {
     const gh = getGitHubRow();

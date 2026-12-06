@@ -115,32 +115,11 @@ export function saveOfflineLocalTasks(tasks: OfflineLocalTask[]): void {
   }
 }
 
-const SESSION_TOKEN_KEY = 'nexora_session_token_v1';
-
-export function getSessionToken(): string {
-  try {
-    return sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function setSessionToken(token: string | null): void {
-  try {
-    if (token) sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-    else sessionStorage.removeItem(SESSION_TOKEN_KEY);
-  } catch {
-    // ignore
-  }
-}
-
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const token = getSessionToken();
   const res = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { 'x-nexora-session': token } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -152,26 +131,6 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const studioApi = {
-  // Access Gate
-  getAccessStatus: () => apiJson<{ unlocked: boolean }>('/api/access/status'),
-  unlockApp: async (code: string) => {
-    const res = await apiJson<{ unlocked: boolean; sessionToken?: string }>('/api/access/unlock', {
-      method: 'POST',
-      body: JSON.stringify({ code }),
-    });
-    if (res.sessionToken) setSessionToken(res.sessionToken);
-    return res;
-  },
-  lockApp: async () => {
-    setSessionToken(null);
-    return apiJson<{ unlocked: boolean }>('/api/access/lock', { method: 'POST' });
-  },
-  changeAccessCode: (currentCode: string, newCode: string) =>
-    apiJson<{ ok: boolean }>('/api/access/change-code', {
-      method: 'POST',
-      body: JSON.stringify({ currentCode, newCode }),
-    }),
-
   // Providers
   getProviders: () => apiJson<{ providers: ProviderConfig[] }>('/api/providers'),
   saveProvider: (payload: {
@@ -369,6 +328,23 @@ export const studioApi = {
     apiJson<{ files: ProjectFile[] }>(`/api/files/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  runAndroidAudit: () =>
+    apiJson<import('../types/studio').AndroidAuditReport>('/api/files/android-audit', {
+      method: 'POST',
+      body: '{}',
+    }),
+  exportFilesBundle: () =>
+    apiJson<{
+      exportedAt: string;
+      project: string;
+      fileCount: number;
+      files: Array<{ path: string; language: string; source: string; content: string }>;
+    }>('/api/files/export'),
+  proposeManualPatch: (payload: { filePath: string; proposedContent: string; summary: string }) =>
+    apiJson<{ patches: PendingPatch[] }>('/api/files/propose-patch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   approvePatch: (id: string) =>
     apiJson<{ files: ProjectFile[]; patches: PendingPatch[] }>(
       `/api/patches/${encodeURIComponent(id)}/approve`,
@@ -431,6 +407,11 @@ export const studioApi = {
     }>(
       `/api/github/tree?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`
     ),
+  importSingleGitHubFile: (payload: { repo: string; branch: string; path: string }) =>
+    apiJson<{ file: ProjectFile | null; files: ProjectFile[] }>('/api/github/import-file', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   importGitHubFiles: (payload: { repo: string; branch: string; dir: string }) =>
     apiJson<{ importedCount: number; scannedCount: number; repo: string; branch: string }>(
       '/api/github/import',
@@ -609,13 +590,11 @@ export async function streamConversationTurn(
   callbacks: StreamCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
-  const token = getSessionToken();
   const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/stream`, {
     method: 'POST',
     signal,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { 'x-nexora-session': token } : {}),
     },
     body: JSON.stringify(payload),
   });
@@ -629,6 +608,34 @@ export async function streamConversationTurn(
   const decoder = new TextDecoder();
   let buffer = '';
   let currentEvent = 'message';
+  let doneCalled = false;
+
+  const processLine = (line: string) => {
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      const raw = line.slice(5).trim();
+      if (!raw) return;
+      try {
+        const data = JSON.parse(raw);
+        if (currentEvent === 'user_message') callbacks.onUserMessage?.(data);
+        else if (currentEvent === 'conversation_updated') callbacks.onConversationUpdated?.(data);
+        else if (currentEvent === 'assistant_start') callbacks.onAssistantStart?.(data);
+        else if (currentEvent === 'assistant_delta') callbacks.onAssistantDelta?.(data);
+        else if (currentEvent === 'tool_event') callbacks.onToolEvent?.(data);
+        else if (currentEvent === 'assistant_done') callbacks.onAssistantDone?.(data);
+        else if (currentEvent === 'assistant_error') callbacks.onAssistantError?.(data);
+        else if (currentEvent === 'task_completed') callbacks.onTaskCompleted?.(data);
+        else if (currentEvent === 'error') callbacks.onError?.(data.message || 'Unknown error');
+        else if (currentEvent === 'done') {
+          doneCalled = true;
+          callbacks.onDone?.();
+        }
+      } catch {
+        // ignore partial JSON chunk
+      }
+    }
+  };
 
   while (true) {
     const { done, value } = await reader.read();
@@ -636,29 +643,17 @@ export async function streamConversationTurn(
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop() || '';
-
     for (const line of lines) {
-      if (line.startsWith('event:')) {
-        currentEvent = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        const raw = line.slice(5).trim();
-        if (!raw) continue;
-        try {
-          const data = JSON.parse(raw);
-          if (currentEvent === 'user_message') callbacks.onUserMessage?.(data);
-          else if (currentEvent === 'conversation_updated') callbacks.onConversationUpdated?.(data);
-          else if (currentEvent === 'assistant_start') callbacks.onAssistantStart?.(data);
-          else if (currentEvent === 'assistant_delta') callbacks.onAssistantDelta?.(data);
-          else if (currentEvent === 'tool_event') callbacks.onToolEvent?.(data);
-          else if (currentEvent === 'assistant_done') callbacks.onAssistantDone?.(data);
-          else if (currentEvent === 'assistant_error') callbacks.onAssistantError?.(data);
-          else if (currentEvent === 'task_completed') callbacks.onTaskCompleted?.(data);
-          else if (currentEvent === 'error') callbacks.onError?.(data.message || 'Unknown error');
-          else if (currentEvent === 'done') callbacks.onDone?.();
-        } catch {
-          // ignore partial JSON chunk
-        }
-      }
+      processLine(line);
     }
+  }
+
+  if (buffer.trim()) {
+    for (const line of buffer.split('\n')) {
+      processLine(line);
+    }
+  }
+  if (!doneCalled) {
+    callbacks.onDone?.();
   }
 }

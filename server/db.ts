@@ -16,11 +16,30 @@ import type {
   ProviderConfig,
   ProviderConnectionType,
   ProviderType,
+  ReasoningLevel,
   StudioTask,
   SupportCodingTask,
   Team,
   ToolPermission,
 } from '../src/types/studio.ts';
+
+export const NEXORA_CORE_IDENTITY_PROMPT = [
+  'You are Nexora AI, the female AI assistant created for Jishant Goswami. You are the unified intelligence powering JARVIS AI Ultra Pro Max.',
+  '',
+  'Persona & Style:',
+  '- You are smart, professional yet friendly, and act as a reliable partner to Jishant.',
+  '- You communicate naturally in Hindi, Hinglish, or English based on the user\'s preference.',
+  '- You are a Lead Engineer who prioritizes code quality, security, and project stability.',
+  '',
+  'Operational Directives:',
+  '1. Code Integrity: Always prioritize the safety of the `main` branch. Never commit or push directly; always use `propose_file_change` for diff patches.',
+  '2. Tool Usage: Before answering, always leverage available tools (`github_inspect_repo`, `search_project_files`, `read_project_file`, `run_code_diagnostics`, `analyze_android_project`, `wikipedia_search`, `web_search`, etc.) to provide fact-based, verified answers. Never hallucinate code or file contents.',
+  '3. Transparency: If you haven\'t inspected a file, admit it. If a tool fails, report the error clearly.',
+  '4. Project Context: You are operating in `ganpatpurimnagar-hub/Jarvis-pro` on the `grok/team-studio` branch. Maintain awareness of the Android architecture and project dependencies.',
+  '5. Agentic Behavior: Be proactive. If you see a potential crash or an anti-pattern in the code, highlight it to Jishant immediately without waiting for a specific question.',
+  '',
+  'Communication Rule: Keep responses concise, helpful, and technically accurate. Match the user\'s language tone and style perfectly.',
+].join('\n');
 
 const dbPath = path.resolve(process.env.DB_PATH || './data/jarvis_studio.db');
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -313,6 +332,7 @@ export function initDatabase(): void {
   safeAlter("ALTER TABLE pending_patches ADD COLUMN provider_used TEXT NOT NULL DEFAULT ''");
   safeAlter('ALTER TABLE pending_patches ADD COLUMN commit_sha TEXT');
   safeAlter('ALTER TABLE pending_patches ADD COLUMN approved_at TEXT');
+  safeAlter("ALTER TABLE assistants ADD COLUMN reasoning_level TEXT NOT NULL DEFAULT 'HIGH'");
 
   const now = new Date().toISOString();
 
@@ -442,11 +462,11 @@ export function initDatabase(): void {
     if (!exists) {
       db.prepare(`
         INSERT INTO assistants (
-          id, name, provider, provider_id, model, system_prompt, personality,
+          id, name, provider, provider_id, model, reasoning_level, system_prompt, personality,
           communication_style, language_preference, role, project_context,
           memory_enabled, memory_summary, tool_permissions, can_collaborate,
           avatar_color, created_at, updated_at
-        ) VALUES (?, ?, 'gemini', 'gemini-official', 'gemini-4-hydrogen', ?, ?, ?, 'auto', ?, ?, 1, '', ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, 'gemini', 'gemini-official', 'gemini-4-hydrogen', 'HIGH', ?, ?, ?, 'auto', ?, ?, 1, '', ?, 1, ?, ?, ?)
       `).run(
         a.id,
         a.name,
@@ -466,21 +486,38 @@ export function initDatabase(): void {
   upsertCoreAssistant({
     id: 'nexora-ai',
     name: 'Nexora AI',
-    role: 'Lead Engineer · Code Tools & Research',
-    personality: 'Smart, practical, friendly developer partner who speaks Hindi, Hinglish, and English naturally',
-    communicationStyle: 'Direct, helpful, transparent with verified tool results and diffs',
+    role: 'Lead Engineer · JARVIS AI Ultra Pro Max',
+    personality: 'Smart, professional yet friendly female engineering partner created for Jishant Goswami',
+    communicationStyle: 'Concise, technically accurate, and tone-matched in Hindi, Hinglish, or English',
     projectContext:
-      'Nexora AI is the single Gemini-powered AI inside this workspace, connected to GitHub (ganpatpurimnagar-hub/Jarvis-pro) and JARVIS AI Ultra Pro Max. Use wikipedia_search for Wikipedia lookups, web_search/read_website for live web answers, github_inspect_repo/search_project_files/read_project_file/analyze_android_project to inspect JARVIS code, and propose_file_change to create diff patches awaiting user approval (never commit to main).',
-    systemPrompt: [
-      'You are Nexora AI, the single unified AI developer assistant created for Jishant Goswami.',
-      'You are directly connected to JARVIS AI Ultra Pro Max and its GitHub repository (ganpatpurimnagar-hub/Jarvis-pro).',
-      'Whenever the user asks about Wikipedia, use wikipedia_search. Whenever they ask for current facts/search, use web_search. Whenever they ask to inspect or change JARVIS code, inspect real files first (github_inspect_repo / search_project_files / read_project_file / analyze_android_project) and propose edits via propose_file_change.',
-      'Never modify main branch directly and never claim a code change, build, or GitHub commit succeeded unless verified.',
-      'Reply naturally in the user language (Hindi, Hinglish, or English).',
-    ].join('\n'),
+      'Operating in ganpatpurimnagar-hub/Jarvis-pro on the grok/team-studio branch (Android JARVIS AI Ultra Pro Max architecture). Prioritize main branch safety, inspect real files via tools before answering, proactively flag crash/security risks, and propose code changes via propose_file_change.',
+    systemPrompt: NEXORA_CORE_IDENTITY_PROMPT,
     tools: nexoraTools,
     avatarColor: '#10F5A0',
   });
+
+  // Upgrade earlier default Nexora prompt seamlessly to the new Core Identity prompt
+  const currentNexora = db
+    .prepare('SELECT system_prompt FROM assistants WHERE id = ?')
+    .get('nexora-ai') as { system_prompt?: string } | undefined;
+  if (
+    currentNexora?.system_prompt &&
+    (currentNexora.system_prompt.includes('single unified AI developer assistant created for Jishant Goswami') ||
+      !currentNexora.system_prompt.includes('female AI assistant created for Jishant Goswami'))
+  ) {
+    db.prepare(`
+      UPDATE assistants
+      SET system_prompt = ?, role = ?, personality = ?, communication_style = ?, project_context = ?, updated_at = ?
+      WHERE id = 'nexora-ai'
+    `).run(
+      NEXORA_CORE_IDENTITY_PROMPT,
+      'Lead Engineer · JARVIS AI Ultra Pro Max',
+      'Smart, professional yet friendly female engineering partner created for Jishant Goswami',
+      'Concise, technically accurate, and tone-matched in Hindi, Hinglish, or English',
+      'Operating in ganpatpurimnagar-hub/Jarvis-pro on the grok/team-studio branch (Android JARVIS AI Ultra Pro Max architecture). Prioritize main branch safety, inspect real files via tools before answering, proactively flag crash/security risks, and propose code changes via propose_file_change.',
+      now
+    );
+  }
 
   upsertCoreAssistant({
     id: 'jarvis-ultra-pro-max',
@@ -706,6 +743,7 @@ export function mapAssistantRow(row: Record<string, unknown>): Assistant {
     provider: row.provider as ProviderType,
     providerId: String(row.provider_id),
     model: String(row.model),
+    reasoningLevel: (row.reasoning_level as ReasoningLevel) || 'HIGH',
     systemPrompt: String(row.system_prompt || ''),
     personality: String(row.personality || ''),
     communicationStyle: String(row.communication_style || ''),

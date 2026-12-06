@@ -9,7 +9,12 @@ import {
   recordAuditEntry,
 } from './db.ts';
 import { isSensitiveFilePath, redactSecrets, runStaticSafetyScan } from './security.ts';
-import type { ToolInvocationRecord, ToolPermission } from '../src/types/studio.ts';
+import type {
+  AndroidAuditFinding,
+  AndroidAuditReport,
+  ToolInvocationRecord,
+  ToolPermission,
+} from '../src/types/studio.ts';
 
 function isPrivateOrBlockedIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
@@ -320,6 +325,185 @@ export function runProjectDiagnosticsScan(targetPath?: string): {
   }
 
   return { scannedFiles: files.length, findings };
+}
+
+export function runAndroidApkAuditReport(): AndroidAuditReport {
+  const files = listProjectFiles().filter((f) => !isSensitiveFilePath(f.path));
+  const manifests = files.filter((f) => f.name.toLowerCase() === 'androidmanifest.xml');
+  const gradleFiles = files.filter((f) => /gradle(\.kts)?$/i.test(f.name));
+  const kotlinJava = files.filter((f) => /\.(kt|java)$/i.test(f.path));
+  const workflows = files.filter(
+    (f) => f.path.includes('.github/workflows/') && /\.(yml|yaml)$/i.test(f.path)
+  );
+
+  if (files.length === 0) {
+    return {
+      scannedFiles: 0,
+      manifestCount: 0,
+      gradleCount: 0,
+      kotlinJavaCount: 0,
+      workflowCount: 0,
+      minSdk: null,
+      targetSdk: null,
+      compileSdk: null,
+      permissions: [],
+      apkCiReady: false,
+      findings: [],
+      note: 'No project files stored yet. Sync from GitHub or upload your Android files to run the APK audit.',
+    };
+  }
+
+  let minSdk: string | null = null;
+  let targetSdk: string | null = null;
+  let compileSdk: string | null = null;
+  const permissionsSet = new Set<string>();
+  const findings: AndroidAuditFinding[] = [];
+
+  for (const g of gradleFiles) {
+    const minMatch = g.content.match(/minSdk(?:Version)?\s*[=\s(]\s*(\d+)/);
+    const targetMatch = g.content.match(/targetSdk(?:Version)?\s*[=\s(]\s*(\d+)/);
+    const compileMatch = g.content.match(/compileSdk(?:Version)?\s*[=\s(]\s*(\d+)/);
+    if (minMatch && !minSdk) minSdk = minMatch[1];
+    if (targetMatch && !targetSdk) targetSdk = targetMatch[1];
+    if (compileMatch && !compileSdk) compileSdk = compileMatch[1];
+
+    if (/minifyEnabled\s*=\s*false|minifyEnabled\s+false/i.test(g.content)) {
+      findings.push({
+        category: 'gradle',
+        severity: 'low',
+        file: g.path,
+        line: 1,
+        title: 'Release code shrinking (R8/ProGuard) is disabled',
+        recommendation: 'Enable isMinifyEnabled = true in release buildTypes to shrink APK size and obfuscate code.',
+      });
+    }
+    if (/implementation\s*\(\s*["'][^"']+:\+["']\s*\)/.test(g.content)) {
+      findings.push({
+        category: 'gradle',
+        severity: 'medium',
+        file: g.path,
+        line: 1,
+        title: 'Dynamic (+) dependency version detected in Gradle',
+        recommendation: 'Pin exact dependency versions for reproducible APK builds.',
+      });
+    }
+  }
+
+  for (const m of manifests) {
+    const permMatches = m.content.matchAll(/uses-permission[^>]*android:name=["']([^"']+)["']/g);
+    for (const pm of permMatches) {
+      permissionsSet.add(pm[1].replace('android.permission.', ''));
+    }
+    const lines = m.content.split('\n');
+    lines.forEach((rawLine, idx) => {
+      if (/android:usesCleartextTraffic\s*=\s*["']true["']/.test(rawLine)) {
+        findings.push({
+          category: 'security',
+          severity: 'high',
+          file: m.path,
+          line: idx + 1,
+          title: 'Cleartext HTTP traffic allowed in AndroidManifest',
+          recommendation: 'Set android:usesCleartextTraffic="false" and enforce HTTPS endpoints.',
+        });
+      }
+      if (/android:debuggable\s*=\s*["']true["']/.test(rawLine)) {
+        findings.push({
+          category: 'security',
+          severity: 'high',
+          file: m.path,
+          line: idx + 1,
+          title: 'android:debuggable="true" hardcoded in manifest',
+          recommendation: 'Remove android:debuggable="true" so release APKs are never shipped debuggable.',
+        });
+      }
+    });
+    const hasIntentFilter = /<intent-filter>/.test(m.content);
+    const hasExported = /android:exported=/.test(m.content);
+    if (hasIntentFilter && !hasExported) {
+      findings.push({
+        category: 'manifest',
+        severity: 'high',
+        file: m.path,
+        line: 1,
+        title: 'Component with intent-filter missing android:exported attribute',
+        recommendation: 'Android 12+ (API 31+) fails installation without explicit android:exported="true|false".',
+      });
+    }
+  }
+
+  for (const src of kotlinJava) {
+    const sec = runStaticSafetyScan(src.path, src.content);
+    for (const msg of sec.findings) {
+      findings.push({
+        category: 'security',
+        severity: 'high',
+        file: src.path,
+        line: 1,
+        title: msg,
+        recommendation: 'Move secrets/keys out of client APK code into secure backend endpoints or BuildConfig.',
+      });
+    }
+    const lines = src.content.split('\n');
+    lines.forEach((rawLine, idx) => {
+      const lineNum = idx + 1;
+      if (/\bGlobalScope\.launch\b/.test(rawLine)) {
+        findings.push({
+          category: 'kotlin',
+          severity: 'medium',
+          file: src.path,
+          line: lineNum,
+          title: 'GlobalScope.launch can leak Activities/ViewModels',
+          recommendation: 'Replace GlobalScope with lifecycleScope or viewModelScope.',
+        });
+      }
+      if (/runBlocking\s*\{/.test(rawLine)) {
+        findings.push({
+          category: 'kotlin',
+          severity: 'medium',
+          file: src.path,
+          line: lineNum,
+          title: 'runBlocking detected (potential UI freeze / ANR risk)',
+          recommendation: 'Use suspend functions with Dispatchers.IO instead of blocking the calling thread.',
+        });
+      }
+      if (/\.(kt)$/i.test(src.path) && rawLine.includes('!!')) {
+        findings.push({
+          category: 'kotlin',
+          severity: 'medium',
+          file: src.path,
+          line: lineNum,
+          title: 'Kotlin non-null assertion (!!) crash risk',
+          recommendation: 'Use safe calls (?.) or let/elvis (?:) fallback instead of (!!).',
+        });
+      }
+    });
+  }
+
+  const apkCiReady = workflows.some((w) => /assemble(Debug|Release)|bundleRelease|gradle/i.test(w.content));
+  if (!apkCiReady) {
+    findings.push({
+      category: 'ci_build',
+      severity: 'low',
+      file: '.github/workflows/android-apk.yml',
+      line: 1,
+      title: workflows.length === 0 ? 'No GitHub Actions APK build workflow found in stored files' : 'Workflow found without assembleDebug/assembleRelease step',
+      recommendation: 'Add a Gradle assembleDebug/assembleRelease GitHub Actions workflow to build downloadable APK artifacts on feature branches.',
+    });
+  }
+
+  return {
+    scannedFiles: files.length,
+    manifestCount: manifests.length,
+    gradleCount: gradleFiles.length,
+    kotlinJavaCount: kotlinJava.length,
+    workflowCount: workflows.length,
+    minSdk,
+    targetSdk,
+    compileSdk,
+    permissions: Array.from(permissionsSet),
+    apkCiReady,
+    findings: findings.slice(0, 60),
+  };
 }
 
 export async function runWikipediaSearchQuery(
@@ -796,6 +980,7 @@ export async function executeStudioTool(
         }
       }
 
+      const auditReport = runAndroidApkAuditReport();
       return {
         output: {
           totalFiles: files.length,
@@ -804,12 +989,13 @@ export async function executeStudioTool(
           sourceFilePaths: kotlinJava.map((s) => s.path),
           layoutFiles: layouts.map((l) => l.path),
           detectedPatterns: riskyPatterns.slice(0, 25),
+          auditReport,
         },
         record: {
           tool: toolName,
           input: String(args.focus || 'general'),
           success: true,
-          summary: `Analyzed ${files.length} files (${kotlinJava.length} Kotlin/Java, ${gradleFiles.length} Gradle, ${manifests.length} Manifest).`,
+          summary: `Analyzed ${files.length} files (${kotlinJava.length} Kotlin/Java, ${gradleFiles.length} Gradle, ${manifests.length} Manifest, ${auditReport.findings.length} audit findings).`,
           filesTouched: [...manifests, ...gradleFiles, ...kotlinJava.slice(0, 8)].map((f) => f.path),
           timestamp,
         },

@@ -58,12 +58,15 @@ export interface ProviderConfig {
   updatedAt: string;
 }
 
+export type ReasoningLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH';
+
 export interface Assistant {
   id: string;
   name: string;
   provider: ProviderType;
   providerId: string;
   model: string;
+  reasoningLevel?: ReasoningLevel;
   systemPrompt: string;
   personality: string;
   communicationStyle: string;
@@ -77,6 +80,30 @@ export interface Assistant {
   avatarColor: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AndroidAuditFinding {
+  category: 'manifest' | 'gradle' | 'kotlin' | 'security' | 'ci_build';
+  severity: 'high' | 'medium' | 'low';
+  file: string;
+  line: number;
+  title: string;
+  recommendation: string;
+}
+
+export interface AndroidAuditReport {
+  scannedFiles: number;
+  manifestCount: number;
+  gradleCount: number;
+  kotlinJavaCount: number;
+  workflowCount: number;
+  minSdk: string | null;
+  targetSdk: string | null;
+  compileSdk: string | null;
+  permissions: string[];
+  apkCiReady: boolean;
+  findings: AndroidAuditFinding[];
+  note?: string;
 }
 
 export interface TeamMember {

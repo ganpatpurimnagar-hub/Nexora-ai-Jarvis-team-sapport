@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   FileCode2,
@@ -34,7 +35,11 @@ import {
   VolumeX,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
+import { CodingAgentPanel } from './CodingAgentPanel';
+import { MessageMarkdown } from './MessageMarkdown';
+import { MemoryVaultPanel, ProjectCodeWorkbench } from './UltraMaxWorkbench';
 import { saveOfflineSnapshot, studioApi, streamConversationTurn } from '../services/api';
 import type {
   Assistant,
@@ -49,6 +54,7 @@ import type {
   PendingPatch,
   ProjectFile,
   ProviderConfig,
+  ReasoningLevel,
   Team,
   ToolInvocationRecord,
   ToolPermission,
@@ -65,7 +71,6 @@ interface NexoraChatViewProps {
   githubStatus: GitHubStatus | null;
   isOnline: boolean;
   onRefreshAll: () => Promise<void>;
-  onLockApp: () => Promise<void> | void;
 }
 
 interface StreamingSlot {
@@ -83,7 +88,7 @@ interface DiffLine {
 }
 
 type ActiveSheet = 'none' | 'settings' | 'history';
-type SettingsTab = 'tools' | 'brain' | 'github' | 'security';
+type SettingsTab = 'tools' | 'agent' | 'brain' | 'github' | 'security';
 
 const CALLBACK_DEV =
   'https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app/auth/callback';
@@ -92,7 +97,6 @@ const CALLBACK_PRE =
 
 const PREF_AUTO_SPEAK_KEY = 'nexora_pref_auto_speak_v1';
 const PREF_SPEECH_RATE_KEY = 'nexora_pref_speech_rate_v1';
-const PREF_AUTO_LOCK_MIN_KEY = 'nexora_pref_auto_lock_min_v1';
 const PREF_JARVIS_BRIDGE_KEY = 'nexora_pref_jarvis_bridge_v1';
 
 const ALL_NEXORA_TOOLS: Array<{ id: ToolPermission; label: string; hint: string }> = [
@@ -108,7 +112,11 @@ const ALL_NEXORA_TOOLS: Array<{ id: ToolPermission; label: string; hint: string 
   { id: 'website_reading', label: 'Website Reader', hint: 'Fetch docs from public URLs' },
 ];
 
-const NEXORA_PRESET_PROMPTS: Record<'coder' | 'simple' | 'balanced', string> = {
+const NEXORA_CORE_PROMPT =
+  'You are Nexora AI, the female AI assistant created for Jishant Goswami. You are the unified intelligence powering JARVIS AI Ultra Pro Max.\n\nPersona & Style:\n- You are smart, professional yet friendly, and act as a reliable partner to Jishant.\n- You communicate naturally in Hindi, Hinglish, or English based on the user\'s preference.\n- You are a Lead Engineer who prioritizes code quality, security, and project stability.\n\nOperational Directives:\n1. Code Integrity: Always prioritize the safety of the main branch. Never commit or push directly; always use propose_file_change for diff patches.\n2. Tool Usage: Before answering, always leverage available tools (github_inspect_repo, search_project_files, run_code_diagnostics, etc.) to provide fact-based, verified answers. Never hallucinate code or file contents.\n3. Transparency: If you haven\'t inspected a file, admit it. If a tool fails, report the error clearly.\n4. Project Context: You are operating in ganpatpurimnagar-hub/Jarvis-pro on the grok/team-studio branch. Maintain awareness of the Android architecture and project dependencies.\n5. Agentic Behavior: Be proactive. If you see a potential crash or an anti-pattern in the code, highlight it to Jishant immediately without waiting for a specific question.\n\nCommunication Rule: Keep responses concise, helpful, and technically accurate. Match the user\'s language tone and style perfectly.';
+
+const NEXORA_PRESET_PROMPTS: Record<'core' | 'coder' | 'simple' | 'balanced', string> = {
+  core: NEXORA_CORE_PROMPT,
   coder:
     'You are Nexora AI, an Ultra Pro Max coding engineer & coordinator. Inspect files carefully, detect bugs & security risks, propose safe diffs, and explain clearly in simple Hinglish/English.',
   simple:
@@ -116,6 +124,42 @@ const NEXORA_PRESET_PROMPTS: Record<'coder' | 'simple' | 'balanced', string> = {
   balanced:
     'You are Nexora AI, a practical and clear assistant. Balance easy Hinglish explanations with accurate technical help and tool usage only when needed.',
 };
+
+const ULTRA_MAX_MISSIONS: Array<{
+  title: string;
+  subtitle: string;
+  mode: 'single' | 'team';
+  prompt: string;
+}> = [
+  {
+    title: 'Full Repo Crash & Bug Audit',
+    subtitle: 'Kotlin/TS bugs, null risks & safe diff proposals',
+    mode: 'single',
+    prompt:
+      'github_inspect_repo aur run_code_diagnostics use karke ganpatpurimnagar-hub/Jarvis-pro (grok/team-studio) ke main crashes, GlobalScope/null risks aur security issues find karo aur fix plan batao.',
+  },
+  {
+    title: 'Android APK Readiness Check',
+    subtitle: 'Manifest, Gradle SDKs & GitHub Actions build audit',
+    mode: 'single',
+    prompt:
+      'analyze_android_project tool use karke AndroidManifest, Gradle minSdk/targetSdk aur APK build workflow check karo aur missing cheezein Hinglish mein batao.',
+  },
+  {
+    title: 'Generate Android APK Workflow',
+    subtitle: 'Propose safe CI YAML for debug APK artifact',
+    mode: 'single',
+    prompt:
+      'github_inspect_repo se .github/workflows check karo aur agar APK build workflow missing ya incomplete ho to propose_file_change se ek clean Android Debug APK GitHub Actions workflow propose karo (main branch modify mat karna).',
+  },
+  {
+    title: 'Nexora ↔ JARVIS Architecture Sync',
+    subtitle: 'Live 2-way engineering sync with JARVIS Ultra Pro Max',
+    mode: 'team',
+    prompt:
+      'Nexora aur JARVIS aapas mein discuss karke Jishant ke Jarvis-pro app ki stability, memory speed aur APK build pipeline ko Ultra Pro Max level par upgrade karne ka concrete plan do.',
+  },
+];
 
 function computeLineDiff(originalText: string, proposedText: string): DiffLine[] {
   const origLines = originalText ? originalText.split('\n') : [];
@@ -170,7 +214,6 @@ export function NexoraChatView({
   githubStatus,
   isOnline,
   onRefreshAll,
-  onLockApp,
 }: NexoraChatViewProps) {
   const nexoraAssistant =
     assistants.find((a) => a.id === 'nexora-ai') ||
@@ -224,14 +267,6 @@ export function NexoraChatView({
       return 1;
     }
   });
-  const [autoLockMinutes, setAutoLockMinutes] = useState<number>(() => {
-    try {
-      const n = Number(localStorage.getItem(PREF_AUTO_LOCK_MIN_KEY) || '0');
-      return Number.isFinite(n) && n >= 0 ? n : 0;
-    } catch {
-      return 0;
-    }
-  });
 
   // Settings Tab 1: Moved Search & JARVIS Runner State
   const [searchMode, setSearchMode] = useState<'wikipedia' | 'web'>('wikipedia');
@@ -246,7 +281,8 @@ export function NexoraChatView({
 
   // Settings Tab 2: Nexora AI Brain Controls
   const [ctrlLanguage, setCtrlLanguage] = useState<LanguagePreference>('hinglish');
-  const [ctrlModePreset, setCtrlModePreset] = useState<'coder' | 'simple' | 'balanced'>('simple');
+  const [ctrlModePreset, setCtrlModePreset] = useState<'core' | 'coder' | 'simple' | 'balanced'>('core');
+  const [ctrlReasoningLevel, setCtrlReasoningLevel] = useState<ReasoningLevel>('HIGH');
   const [ctrlSystemPrompt, setCtrlSystemPrompt] = useState('');
   const [ctrlProjectContext, setCtrlProjectContext] = useState('');
   const [ctrlMemoryEnabled, setCtrlMemoryEnabled] = useState(true);
@@ -254,7 +290,6 @@ export function NexoraChatView({
   const [savingControl, setSavingControl] = useState(false);
 
   // Settings Tab 3: GitHub, Files & Static Diagnostics
-  const [selectedFile, setSelectedFile] = useState<ProjectFile | null>(files[0] || null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [diagFindings, setDiagFindings] = useState<
     Array<{ file: string; line: number; severity: 'high' | 'medium' | 'low'; issue: string }>
@@ -292,11 +327,6 @@ export function NexoraChatView({
   const [approveWorkflowDispatch, setApproveWorkflowDispatch] = useState(false);
   const [busySheetAction, setBusySheetAction] = useState(false);
 
-  // Settings Tab 4: Security & Passcode
-  const [currentCodeInput, setCurrentCodeInput] = useState('');
-  const [newCodeInput, setNewCodeInput] = useState('');
-  const [changingCode, setChangingCode] = useState(false);
-
   // Voice & Clipboard State
   const [isListening, setIsListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -319,6 +349,7 @@ export function NexoraChatView({
   useEffect(() => {
     if (nexoraAssistant) {
       setCtrlLanguage(nexoraAssistant.languagePreference || 'hinglish');
+      setCtrlReasoningLevel(nexoraAssistant.reasoningLevel || 'HIGH');
       setCtrlSystemPrompt(nexoraAssistant.systemPrompt || '');
       setCtrlProjectContext(nexoraAssistant.projectContext || '');
       setCtrlMemoryEnabled(nexoraAssistant.memoryEnabled);
@@ -357,29 +388,6 @@ export function NexoraChatView({
       }
     }
   }, [githubStatus]);
-
-  // Auto-Lock Inactivity Timer
-  useEffect(() => {
-    if (!autoLockMinutes || autoLockMinutes <= 0) return;
-    let timer = window.setTimeout(() => {
-      onLockApp();
-    }, autoLockMinutes * 60_000);
-
-    const resetTimer = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        onLockApp();
-      }, autoLockMinutes * 60_000);
-    };
-
-    window.addEventListener('pointerdown', resetTimer);
-    window.addEventListener('keydown', resetTimer);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pointerdown', resetTimer);
-      window.removeEventListener('keydown', resetTimer);
-    };
-  }, [autoLockMinutes, onLockApp]);
 
   const loadMessages = useCallback(async (convId: string) => {
     try {
@@ -473,17 +481,18 @@ export function NexoraChatView({
     setIsStreaming(true);
     setStreamingSlots({});
 
-    const convId = await ensureConversation();
-    if (!opts.skipUserSave && opts.text === undefined) {
-      setComposerText('');
-      setAttachments([]);
-    }
-
     const controller = new AbortController();
     abortRef.current = controller;
     const modeToUse = opts.modeOverride || (jarvisBridgeEnabled ? 'team' : 'single');
 
     try {
+      const convId = await ensureConversation();
+      const outgoingAttachments = opts.skipUserSave ? [] : attachments;
+      if (!opts.skipUserSave && opts.text === undefined) {
+        setComposerText('');
+        setAttachments([]);
+      }
+
       await streamConversationTurn(
         convId,
         {
@@ -496,7 +505,7 @@ export function NexoraChatView({
           ],
           teamId: bridgeTeam?.id || 'nexora-jarvis-bridge',
           maxRounds: 2,
-          attachments: opts.skipUserSave ? [] : attachments,
+          attachments: outgoingAttachments,
           skipUserSave: opts.skipUserSave,
           nextSpeakerId: opts.nextSpeakerId,
           respondToMessageId: opts.respondToMessageId,
@@ -504,6 +513,9 @@ export function NexoraChatView({
         {
           onUserMessage: (msg) => {
             setMessages((prev) => [...prev, msg]);
+          },
+          onConversationUpdated: () => {
+            onRefreshAll();
           },
           onAssistantStart: (info) => {
             setStreamingSlots((prev) => ({
@@ -590,21 +602,26 @@ export function NexoraChatView({
   };
 
   const handleNewChat = async () => {
-    const created = await studioApi.createConversation({
-      title: 'New Nexora Chat',
-      mode: jarvisBridgeEnabled ? 'team' : 'single',
-      assistantId: nexoraAssistant?.id || 'nexora-ai',
-      assistantIds: [
-        nexoraAssistant?.id || 'nexora-ai',
-        jarvisAssistant?.id || 'jarvis-ultra-pro-max',
-      ],
-      teamId: bridgeTeam?.id || 'nexora-jarvis-bridge',
-      maxRounds: 2,
-    });
-    setActiveConvId(created.conversation.id);
-    setMessages([]);
-    setActiveSheet('none');
-    await onRefreshAll();
+    setErrorNote(null);
+    try {
+      const created = await studioApi.createConversation({
+        title: 'New Nexora Chat',
+        mode: jarvisBridgeEnabled ? 'team' : 'single',
+        assistantId: nexoraAssistant?.id || 'nexora-ai',
+        assistantIds: [
+          nexoraAssistant?.id || 'nexora-ai',
+          jarvisAssistant?.id || 'jarvis-ultra-pro-max',
+        ],
+        teamId: bridgeTeam?.id || 'nexora-jarvis-bridge',
+        maxRounds: 2,
+      });
+      setActiveConvId(created.conversation.id);
+      setMessages([]);
+      setActiveSheet('none');
+      await onRefreshAll();
+    } catch (err) {
+      setErrorNote(err instanceof Error ? err.message : 'Failed to start new chat.');
+    }
   };
 
   const handleAttachFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -676,7 +693,12 @@ export function NexoraChatView({
     rec.onend = () => setIsListening(false);
     recognitionRef.current = rec;
     setIsListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setErrorNote('Could not start microphone. Check browser mic permissions.');
+    }
   };
 
   const handleCopyText = (id: string, text: string) => {
@@ -719,20 +741,6 @@ export function NexoraChatView({
     } catch {
       // ignore
     }
-  };
-
-  const handleAutoLockChange = (minutes: number) => {
-    setAutoLockMinutes(minutes);
-    try {
-      localStorage.setItem(PREF_AUTO_LOCK_MIN_KEY, String(minutes));
-    } catch {
-      // ignore
-    }
-    setStatusNote(
-      minutes > 0
-        ? `Auto-lock set to ${minutes} minute(s) of inactivity.`
-        : 'Auto-lock timer turned off.'
-    );
   };
 
   const handleQuickSearchRun = async (e: React.FormEvent) => {
@@ -781,10 +789,11 @@ export function NexoraChatView({
     runStream({ text: prompt, modeOverride: 'team' });
   };
 
-  const handleApplyModePreset = (preset: 'coder' | 'simple' | 'balanced') => {
+  const handleApplyModePreset = (preset: 'core' | 'coder' | 'simple' | 'balanced') => {
     setCtrlModePreset(preset);
     setCtrlSystemPrompt(NEXORA_PRESET_PROMPTS[preset]);
-    if (preset === 'coder') {
+    if (preset === 'core' || preset === 'coder') {
+      setCtrlReasoningLevel(preset === 'coder' ? 'XHIGH' : 'HIGH');
       setCtrlTools([
         'code_review',
         'project_search',
@@ -799,7 +808,10 @@ export function NexoraChatView({
       ]);
     } else if (preset === 'simple') {
       setCtrlLanguage('hinglish');
+      setCtrlReasoningLevel('MEDIUM');
       setCtrlTools(['wikipedia_search', 'web_search', 'website_reading', 'code_review']);
+    } else {
+      setCtrlReasoningLevel('HIGH');
     }
   };
 
@@ -816,12 +828,13 @@ export function NexoraChatView({
     try {
       await studioApi.updateAssistant(nexoraAssistant.id, {
         languagePreference: ctrlLanguage,
+        reasoningLevel: ctrlReasoningLevel,
         systemPrompt: ctrlSystemPrompt.trim() || nexoraAssistant.systemPrompt,
         projectContext: ctrlProjectContext.trim(),
         memoryEnabled: ctrlMemoryEnabled,
         toolPermissions: ctrlTools,
       });
-      setStatusNote('Nexora AI brain & tool settings saved.');
+      setStatusNote('Nexora AI brain, reasoning power & tool settings saved.');
       await onRefreshAll();
     } catch (err) {
       setErrorNote(err instanceof Error ? err.message : 'Failed to save Nexora settings.');
@@ -871,31 +884,11 @@ export function NexoraChatView({
     }
   };
 
-  const handleChangeAccessCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentCodeInput.trim() || !newCodeInput.trim()) return;
-    setChangingCode(true);
-    setErrorNote(null);
-    try {
-      await studioApi.changeAccessCode(currentCodeInput.trim(), newCodeInput.trim());
-      setCurrentCodeInput('');
-      setNewCodeInput('');
-      setStatusNote('Access code updated successfully.');
-    } catch (err) {
-      setErrorNote(err instanceof Error ? err.message : 'Unable to update access code.');
-    } finally {
-      setChangingCode(false);
-    }
-  };
-
   const handleDownloadEnvTemplate = () => {
     const content = [
       '# JARVIS AI Team Studio - Nexora AI Server Setup',
       '# Place this file as .env in your project root after downloading',
       'GEMINI_API_KEY="MY_GEMINI_API_KEY"',
-      '',
-      '# Optional: Custom Access Lock Code (default set in database)',
-      'APP_ACCESS_CODE=""',
       '',
       '# Optional: GitHub OAuth credentials for private repo commits',
       'GITHUB_CLIENT_ID=""',
@@ -1017,9 +1010,9 @@ export function NexoraChatView({
               </div>
               <div className="truncate text-[10px] text-slate-400">
                 {jarvisBridgeEnabled
-                  ? 'JARVIS Bridge Active · Settings mein sab tools hain'
+                  ? `JARVIS Bridge Active · ${ctrlReasoningLevel} Power`
                   : geminiProvider?.hasKey
-                  ? 'Simple AI Chat · Ready'
+                  ? `Ultra Pro Max · ${ctrlReasoningLevel} Reasoning`
                   : 'Server Key Missing (Check Settings)'}
               </div>
             </div>
@@ -1062,17 +1055,6 @@ export function NexoraChatView({
           >
             <History className="h-3.5 w-3.5 text-[#10F5A0]" />
             <span className="hidden sm:inline">Chats</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onLockApp}
-            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#1E2D45] bg-[#101829] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-red-400/50 hover:text-red-300"
-            title="Lock Nexora AI"
-            aria-label="Lock app"
-          >
-            <Lock className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Lock</span>
           </button>
         </div>
       </header>
@@ -1221,9 +1203,7 @@ export function NexoraChatView({
                       )}
 
                       {/* Message Content */}
-                      <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-100 sm:text-sm">
-                        {m.content}
-                      </div>
+                      <MessageMarkdown content={m.content} />
 
                       {/* Inline Code Diffs Generated During This Message */}
                       {messagePatches.length > 0 && (
@@ -1253,7 +1233,14 @@ export function NexoraChatView({
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          studioApi.approvePatch(p.id).then(onRefreshAll)
+                                          studioApi
+                                            .approvePatch(p.id)
+                                            .then(onRefreshAll)
+                                            .catch((err) =>
+                                              setErrorNote(
+                                                err instanceof Error ? err.message : 'Approve failed.'
+                                              )
+                                            )
                                         }
                                         className="rounded-lg bg-[#10F5A0] px-2.5 py-1 text-[11px] font-semibold text-[#060911]"
                                       >
@@ -1262,7 +1249,14 @@ export function NexoraChatView({
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          studioApi.rejectPatch(p.id).then(onRefreshAll)
+                                          studioApi
+                                            .rejectPatch(p.id)
+                                            .then(onRefreshAll)
+                                            .catch((err) =>
+                                              setErrorNote(
+                                                err instanceof Error ? err.message : 'Reject failed.'
+                                              )
+                                            )
                                         }
                                         className="rounded-lg border border-[#1E2D45] px-2.5 py-1 text-[11px] text-red-300"
                                       >
@@ -1376,7 +1370,14 @@ export function NexoraChatView({
                         <button
                           type="button"
                           onClick={() =>
-                            studioApi.deleteMessage(m.id).then((r) => setMessages(r.messages))
+                            studioApi
+                              .deleteMessage(m.id)
+                              .then((r) => setMessages(r.messages))
+                              .catch((err) =>
+                                setErrorNote(
+                                  err instanceof Error ? err.message : 'Failed to delete message.'
+                                )
+                              )
                           }
                           className="ml-auto hover:text-red-400"
                           aria-label="Delete message"
@@ -1425,9 +1426,13 @@ export function NexoraChatView({
                         </div>
                       )}
 
-                      <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-200 sm:text-sm">
-                        {slot.content || 'Soch raha hoon...'}
-                      </div>
+                      {slot.content ? (
+                        <MessageMarkdown content={slot.content} />
+                      ) : (
+                        <div className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+                          Soch rahi hoon...
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1571,20 +1576,21 @@ export function NexoraChatView({
             </div>
 
             {/* Settings Tabs */}
-            <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-[#1E2D45] bg-[#060911] p-2 text-[11px] font-semibold">
+            <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-[#1E2D45] bg-[#060911] p-2 text-[11px] font-semibold">
               {(
                 [
                   { id: 'tools', label: 'Tools & Search' },
+                  { id: 'agent', label: 'Coding Agent' },
                   { id: 'brain', label: 'AI Brain' },
                   { id: 'github', label: 'GitHub & Code' },
-                  { id: 'security', label: 'Security & Data' },
+                  { id: 'security', label: 'Backup & Key' },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setSettingsTab(tab.id)}
-                  className={`min-h-[38px] rounded-xl px-2 py-1.5 transition-colors ${
+                  className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 transition-colors ${
                     settingsTab === tab.id
                       ? 'bg-[#10F5A0] text-[#060911]'
                       : 'text-slate-300 hover:bg-[#101829]'
@@ -1789,10 +1795,54 @@ export function NexoraChatView({
                       </a>
                     </div>
                   </div>
+                  {/* Ultra Pro Max Quick Power Missions */}
+                  <div className="space-y-3 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4">
+                    <div className="flex items-center gap-2 font-semibold text-slate-100">
+                      <Zap className="h-4 w-4 text-[#10F5A0]" />
+                      Ultra Pro Max Quick Missions
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {ULTRA_MAX_MISSIONS.map((mission) => (
+                        <button
+                          key={mission.title}
+                          type="button"
+                          onClick={() => {
+                            if (mission.mode === 'team') handleToggleJarvisBridge(true);
+                            setActiveSheet('none');
+                            runStream({
+                              text: mission.prompt,
+                              modeOverride: mission.mode,
+                            });
+                          }}
+                          className="rounded-xl border border-[#1E2D45] bg-[#0B111E] p-3 text-left transition-colors hover:border-[#10F5A0]/50 hover:bg-[#101829]"
+                        >
+                          <div className="text-xs font-semibold text-[#10F5A0]">
+                            {mission.title}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {mission.subtitle}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </>
               )}
 
-              {/* TAB 2: AI BRAIN, VOICE TTS & MEMORY */}
+              {/* TAB 2: JARVIS AI SUPPORT CODING AGENT */}
+              {settingsTab === 'agent' && (
+                <CodingAgentPanel
+                  repoInput={repoInput}
+                  branchInput={branchInput}
+                  workingBranchInput={workingBranchInput}
+                  githubStatus={githubStatus}
+                  onRefreshAll={onRefreshAll}
+                  onNotify={(msg) => setStatusNote(msg)}
+                  onError={(msg) => setErrorNote(msg)}
+                />
+              )}
+
+              {/* TAB 3: AI BRAIN, REASONING, VOICE TTS & MEMORY VAULT */}
               {settingsTab === 'brain' && (
                 <>
                   {/* Working Voice Auto-Speak & Speed */}
@@ -1868,9 +1918,10 @@ export function NexoraChatView({
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       {(
                         [
+                          { id: 'core', label: 'Core Identity' },
                           { id: 'coder', label: 'Ultra Pro Coder' },
                           { id: 'simple', label: 'Simple Hinglish' },
                           { id: 'balanced', label: 'Balanced' },
@@ -1880,7 +1931,7 @@ export function NexoraChatView({
                           key={p.id}
                           type="button"
                           onClick={() => handleApplyModePreset(p.id)}
-                          className={`rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                          className={`min-h-[40px] rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition-colors ${
                             ctrlModePreset === p.id
                               ? 'border-[#10F5A0] bg-[#10F5A0]/15 text-[#10F5A0]'
                               : 'border-[#1E2D45] bg-[#0B111E] text-slate-300'
@@ -1889,6 +1940,36 @@ export function NexoraChatView({
                           {p.label}
                         </button>
                       ))}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-slate-400">
+                        <Cpu className="h-3.5 w-3.5 text-[#10F5A0]" />
+                        <span>Reasoning Power Level</span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(
+                          [
+                            { id: 'LOW', label: 'Fast' },
+                            { id: 'MEDIUM', label: 'Balanced' },
+                            { id: 'HIGH', label: 'Pro' },
+                            { id: 'XHIGH', label: 'Ultra Max' },
+                          ] as const
+                        ).map((lvl) => (
+                          <button
+                            key={lvl.id}
+                            type="button"
+                            onClick={() => setCtrlReasoningLevel(lvl.id)}
+                            className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                              ctrlReasoningLevel === lvl.id
+                                ? 'border-[#10F5A0] bg-[#10F5A0]/15 text-[#10F5A0]'
+                                : 'border-[#1E2D45] bg-[#0B111E] text-slate-300'
+                            }`}
+                          >
+                            {lvl.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <label className="block space-y-1">
@@ -1965,6 +2046,15 @@ export function NexoraChatView({
                       {savingControl ? 'Saving...' : 'Save AI Settings'}
                     </button>
                   </div>
+
+                  {/* Interactive Memory Vault & Chat Summarizer */}
+                  <MemoryVaultPanel
+                    memory={memory}
+                    activeConvId={activeConvId}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={(msg) => setStatusNote(msg)}
+                    onError={(msg) => setErrorNote(msg)}
+                  />
                 </>
               )}
 
@@ -1987,7 +2077,16 @@ export function NexoraChatView({
                       </div>
                       {githubStatus?.connected ? (
                         <button
-                          onClick={() => studioApi.disconnectGitHub().then(onRefreshAll)}
+                          onClick={() =>
+                            studioApi
+                              .disconnectGitHub()
+                              .then(onRefreshAll)
+                              .catch((err) =>
+                                setErrorNote(
+                                  err instanceof Error ? err.message : 'Failed to disconnect GitHub.'
+                                )
+                              )
+                          }
                           className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/30 px-3 text-red-200"
                         >
                           <Lock className="h-3.5 w-3.5" />
@@ -2003,24 +2102,21 @@ export function NexoraChatView({
                           Connect GitHub
                         </a>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setErrorNote(
-                              'Add GITHUB_CLIENT_ID & GITHUB_CLIENT_SECRET in AI Studio Secrets first.'
-                            )
-                          }
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#10F5A0] px-3.5 font-semibold text-[#060911]"
-                        >
-                          Connect GitHub
-                        </button>
+                        <span className="rounded-lg border border-amber-400/40 bg-amber-950/30 px-2.5 py-1 text-[11px] font-medium text-amber-200">
+                          OAuth Setup Needed
+                        </span>
                       )}
                     </div>
 
                     {!githubStatus?.oauthConfigured && !githubStatus?.connected && (
-                      <div className="space-y-1 rounded-xl border border-amber-400/40 bg-amber-950/25 p-3 text-amber-100">
+                      <div className="space-y-1.5 rounded-xl border border-amber-400/40 bg-amber-950/25 p-3 text-amber-100">
                         <div className="font-semibold text-amber-200">
-                          OAuth Callback URLs
+                          GitHub OAuth Callback URLs
+                        </div>
+                        <div className="text-[11px] text-amber-100/90">
+                          Private repos &amp; push ke liye AI Studio Secrets mein{' '}
+                          <span className="font-mono">GITHUB_CLIENT_ID</span> aur{' '}
+                          <span className="font-mono">GITHUB_CLIENT_SECRET</span> add karein. Public repo sync bina OAuth ke bhi neeche chalega.
                         </div>
                         <div className="break-all font-mono text-[10px] text-amber-200">
                           {CALLBACK_DEV}
@@ -2376,16 +2472,11 @@ export function NexoraChatView({
                     )}
 
                     {files.length > 0 && (
-                      <div className="space-y-1.5">
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                         {files.map((f) => (
                           <div
                             key={f.id}
-                            onClick={() => setSelectedFile(f)}
-                            className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 ${
-                              selectedFile?.id === f.id
-                                ? 'border-[#10F5A0]/50 bg-[#101829]'
-                                : 'border-[#1E2D45] bg-[#0B111E]'
-                            }`}
+                            className="flex items-center justify-between rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 py-2"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-mono text-slate-200">{f.path}</div>
@@ -2395,36 +2486,12 @@ export function NexoraChatView({
                             </div>
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                studioApi.deleteFile(f.id).then(onRefreshAll);
-                              }}
+                              onClick={() => studioApi.deleteFile(f.id).then(onRefreshAll)}
                               className="p-1 text-slate-500 hover:text-red-400"
+                              aria-label="Delete project file"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          </div>
-                        ))}
-                        {selectedFile && (
-                          <pre className="max-h-48 overflow-auto rounded-xl border border-[#1E2D45] bg-[#04070D] p-3 font-mono text-[11px] text-slate-200">
-                            {selectedFile.content}
-                          </pre>
-                        )}
-                      </div>
-                    )}
-
-                    {memory.length > 0 && (
-                      <div className="space-y-1.5 border-t border-[#1E2D45] pt-3">
-                        <div className="font-semibold text-slate-100">
-                          Saved Memory ({memory.length})
-                        </div>
-                        {memory.slice(0, 6).map((m) => (
-                          <div
-                            key={m.id}
-                            className="rounded-xl border border-[#1E2D45] bg-[#0B111E] p-2.5"
-                          >
-                            <div className="font-semibold text-[#10F5A0]">{m.title}</div>
-                            <div className="mt-0.5 text-[11px] text-slate-300">{m.content}</div>
                           </div>
                         ))}
                       </div>
@@ -2444,10 +2511,24 @@ export function NexoraChatView({
                       </div>
                     )}
                   </div>
+
+                  {/* Interactive GitHub Tree Browser, Android APK Audit & Code Editor */}
+                  <ProjectCodeWorkbench
+                    files={files}
+                    repoInput={repoInput}
+                    branchInput={branchInput}
+                    onRefreshAll={onRefreshAll}
+                    onAskNexora={(prompt) => {
+                      setActiveSheet('none');
+                      runStream({ text: prompt, modeOverride: 'single' });
+                    }}
+                    onNotify={(msg) => setStatusNote(msg)}
+                    onError={(msg) => setErrorNote(msg)}
+                  />
                 </>
               )}
 
-              {/* TAB 4: SECURITY, BACKUP, .ENV DOWNLOAD & LOCK CODE */}
+              {/* TAB 4: BACKUP, CLEANUP & SERVER SETUP */}
               {settingsTab === 'security' && (
                 <>
                   {/* Export & Clear Current Chat */}
@@ -2481,35 +2562,6 @@ export function NexoraChatView({
                         <Trash2 className="h-3.5 w-3.5" />
                         Clear Chat
                       </button>
-                    </div>
-                  </div>
-
-                  {/* Auto-Lock Timer */}
-                  <div className="space-y-2.5 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4">
-                    <div className="flex items-center gap-2 font-semibold text-slate-100">
-                      <Lock className="h-4 w-4 text-[#10F5A0]" />
-                      Auto-Lock Timer (Inactivity)
-                    </div>
-                    <div className="grid grid-cols-4 gap-2">
-                      {[
-                        { min: 0, label: 'Off' },
-                        { min: 5, label: '5 min' },
-                        { min: 15, label: '15 min' },
-                        { min: 30, label: '30 min' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.min}
-                          type="button"
-                          onClick={() => handleAutoLockChange(opt.min)}
-                          className={`rounded-xl border py-2 text-[11px] font-semibold ${
-                            autoLockMinutes === opt.min
-                              ? 'border-[#10F5A0] bg-[#10F5A0]/15 text-[#10F5A0]'
-                              : 'border-[#1E2D45] bg-[#0B111E] text-slate-300'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
                     </div>
                   </div>
 
@@ -2547,44 +2599,6 @@ export function NexoraChatView({
                       Download .env Setup Template
                     </button>
                   </div>
-
-                  {/* Change App Lock Passcode */}
-                  <form
-                    onSubmit={handleChangeAccessCode}
-                    className="space-y-3 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4"
-                  >
-                    <div className="flex items-center gap-2 font-semibold text-slate-100">
-                      <ShieldCheck className="h-4 w-4 text-[#10F5A0]" />
-                      Change Access Lock Code
-                    </div>
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        value={currentCodeInput}
-                        onChange={(e) => setCurrentCodeInput(e.target.value)}
-                        placeholder="Current code"
-                        className="min-h-[40px] rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 font-mono text-slate-100"
-                      />
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        value={newCodeInput}
-                        onChange={(e) => setNewCodeInput(e.target.value)}
-                        placeholder="New code (min 4 chars)"
-                        className="min-h-[40px] rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 font-mono text-slate-100"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={
-                        changingCode || !currentCodeInput.trim() || newCodeInput.trim().length < 4
-                      }
-                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#1E2D45] bg-[#101829] px-4 font-semibold text-slate-100 disabled:opacity-45"
-                    >
-                      {changingCode ? 'Updating...' : 'Update Access Code'}
-                    </button>
-                  </form>
                 </>
               )}
             </div>
@@ -2647,12 +2661,21 @@ export function NexoraChatView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          studioApi.deleteConversation(c.id).then((r) => {
-                            if (activeConvId === c.id) {
-                              setActiveConvId(r.conversations[0]?.id || null);
-                            }
-                            onRefreshAll();
-                          });
+                          studioApi
+                            .deleteConversation(c.id)
+                            .then((r) => {
+                              if (activeConvId === c.id) {
+                                const nextId = r.conversations[0]?.id || null;
+                                setActiveConvId(nextId);
+                                if (!nextId) setMessages([]);
+                              }
+                              onRefreshAll();
+                            })
+                            .catch((err) =>
+                              setErrorNote(
+                                err instanceof Error ? err.message : 'Failed to delete chat.'
+                              )
+                            );
                         }}
                         className="p-1 text-slate-500 hover:text-red-400"
                       >

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { WifiOff } from 'lucide-react';
-import { AccessGate } from './components/AccessGate';
 import { NexoraChatView } from './components/NexoraChatView';
 import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
-  setSessionToken,
   studioApi,
 } from './services/api';
 import type {
@@ -24,9 +22,7 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  const [accessChecked, setAccessChecked] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
@@ -80,11 +76,6 @@ export default function App() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg.toLowerCase().includes('locked') || msg.includes('401')) {
-        setSessionToken(null);
-        setUnlocked(false);
-        return;
-      }
       const snap = loadOfflineSnapshot();
       setAssistants(snap.assistants);
       setTeams(snap.teams);
@@ -102,52 +93,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    studioApi
-      .getAccessStatus()
-      .then((res) => {
-        if (!active) return;
-        setUnlocked(Boolean(res.unlocked));
-        setAccessChecked(true);
-        if (res.unlocked) {
-          setLoading(true);
-          refreshAll();
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        setUnlocked(false);
-        setAccessChecked(true);
-      });
-    return () => {
-      active = false;
-    };
+    refreshAll();
   }, [refreshAll]);
 
-  const handleUnlocked = useCallback(async () => {
-    setUnlocked(true);
-    setLoading(true);
-    await refreshAll();
-  }, [refreshAll]);
-
-  const handleLockApp = useCallback(async () => {
-    try {
-      await studioApi.lockApp();
-    } catch {
-      setSessionToken(null);
-    }
-    setUnlocked(false);
-    setProviders([]);
-    setAssistants([]);
-    setTeams([]);
-    setConversations([]);
-    setFiles([]);
-    setPatches([]);
-    setMemory([]);
-    setGithubStatus(null);
-  }, []);
-
-  if (!accessChecked || loading) {
+  if (loading) {
     return (
       <div className="flex min-h-dvh w-full items-center justify-center bg-[#060911] px-4 text-slate-300">
         <div className="w-full max-w-md space-y-3 rounded-2xl border border-[#1E2D45] bg-[#0B111E] p-6">
@@ -156,10 +105,6 @@ export default function App() {
         </div>
       </div>
     );
-  }
-
-  if (!unlocked) {
-    return <AccessGate onUnlocked={handleUnlocked} />;
   }
 
   return (
@@ -186,7 +131,6 @@ export default function App() {
         githubStatus={githubStatus}
         isOnline={browserOnline}
         onRefreshAll={refreshAll}
-        onLockApp={handleLockApp}
       />
     </div>
   );

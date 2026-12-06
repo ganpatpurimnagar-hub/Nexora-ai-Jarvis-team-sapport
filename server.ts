@@ -22,8 +22,6 @@ import {
   listTeams,
   PROVIDER_CATALOG,
   recordAuditEntry,
-  updateAccessCode,
-  verifyAccessCode,
 } from './server/db.ts';
 import { registerGitHubRoutes } from './server/github.ts';
 import {
@@ -49,6 +47,7 @@ import {
 } from './server/providers.ts';
 import { isSensitiveFilePath, redactSecrets } from './server/security.ts';
 import {
+  runAndroidApkAuditReport,
   runProjectDiagnosticsScan,
   runWebSearchQuery,
   runWikipediaSearchQuery,
@@ -61,6 +60,7 @@ import type {
   MessageAttachment,
   ProposedPlanStep,
   ProviderType,
+  ReasoningLevel,
 } from './src/types/studio.ts';
 
 dotenv.config();
@@ -69,145 +69,13 @@ initDatabase();
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
-// ========================
-// Access Gate & Signed Session Protection
-// ========================
-function getOrCreateSessionSecret(): string {
-  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
-  const row = db
-    .prepare("SELECT value FROM app_settings WHERE key = 'session_secret'")
-    .get() as { value: string } | undefined;
-  if (row?.value) return row.value;
-  const generated = crypto.randomBytes(32).toString('hex');
-  db.prepare(`
-    INSERT INTO app_settings (key, value, updated_at)
-    VALUES ('session_secret', ?, ?)
-  `).run(generated, new Date().toISOString());
-  return generated;
-}
-
-const SESSION_SECRET = getOrCreateSessionSecret();
-const failedUnlockAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function createSessionToken(): string {
-  const payload = `${Date.now() + 7 * 24 * 60 * 60 * 1000}.${crypto.randomBytes(12).toString('hex')}`;
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
-  return `${payload}.${sig}`;
-}
-
-function verifySessionToken(token: string | undefined): boolean {
-  if (!token) return false;
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-  const [expStr, nonce, sig] = parts;
-  const exp = Number(expStr);
-  if (!Number.isFinite(exp) || exp < Date.now()) return false;
-  const payload = `${expStr}.${nonce}`;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
-  try {
-    return crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expectedSig, 'hex'));
-  } catch {
-    return false;
-  }
-}
-
-function extractSessionToken(req: Request): string | undefined {
-  const headerToken = req.headers['x-nexora-session'];
-  if (typeof headerToken === 'string' && headerToken.trim()) {
-    return headerToken.trim();
-  }
-  const cookieHeader = req.headers.cookie || '';
-  for (const part of cookieHeader.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === 'nexora_session') {
-      return decodeURIComponent(rest.join('='));
-    }
-  }
-  return undefined;
-}
-
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, timestamp: new Date().toISOString() });
 });
 
-app.get('/api/access/status', (req: Request, res: Response) => {
-  const unlocked = verifySessionToken(extractSessionToken(req));
-  res.json({ unlocked });
-});
-
-app.post('/api/access/unlock', (req: Request, res: Response) => {
-  const ip = req.ip || 'local';
-  const now = Date.now();
-  const rate = failedUnlockAttempts.get(ip);
-  if (rate && rate.resetAt > now && rate.count >= 10) {
-    res.status(429).json({
-      error: 'Too many incorrect attempts. Please wait a minute and try again.',
-    });
-    return;
-  }
-
-  const code = String(req.body?.code || '').trim();
-  if (!verifyAccessCode(code)) {
-    const nextCount = rate && rate.resetAt > now ? rate.count + 1 : 1;
-    failedUnlockAttempts.set(ip, { count: nextCount, resetAt: now + 60_000 });
-    res.status(403).json({
-      error: 'Galat code! Sahi access code daalen tabhi app chalega.',
-    });
-    return;
-  }
-
-  failedUnlockAttempts.delete(ip);
-  const sessionToken = createSessionToken();
-  const isHttps =
-    req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
-  res.cookie('nexora_session', sessionToken, {
-    httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
-    secure: Boolean(isHttps),
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-  res.json({ unlocked: true, sessionToken });
-});
-
-app.post('/api/access/lock', (_req: Request, res: Response) => {
-  res.clearCookie('nexora_session');
-  res.json({ unlocked: false });
-});
-
-app.post('/api/access/change-code', (req: Request, res: Response) => {
-  if (!verifySessionToken(extractSessionToken(req))) {
-    res.status(401).json({ error: 'Unlock app before changing access code.' });
-    return;
-  }
-  const currentCode = String(req.body?.currentCode || '');
-  const newCode = String(req.body?.newCode || '');
-  if (!verifyAccessCode(currentCode)) {
-    res.status(403).json({ error: 'Current access code is incorrect.' });
-    return;
-  }
-  try {
-    updateAccessCode(newCode);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid new code.' });
-  }
-});
-
-// Gate all remaining /api/* endpoints until unlocked with the access code
-app.use('/api', (req: Request, res: Response, next) => {
-  if (req.path === '/health' || req.path.startsWith('/access/')) {
-    next();
-    return;
-  }
-  if (!verifySessionToken(extractSessionToken(req))) {
-    res.status(401).json({
-      error: 'App is locked. Enter the access code first.',
-      locked: true,
-    });
-    return;
-  }
-  next();
+app.get('/api/access/status', (_req: Request, res: Response) => {
+  res.json({ unlocked: true });
 });
 
 // ========================
@@ -323,19 +191,26 @@ app.post('/api/assistants', (req: Request, res: Response) => {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
+  const validReasoning = (val: unknown, fallback: ReasoningLevel = 'HIGH'): ReasoningLevel => {
+    const s = String(val || '').toUpperCase();
+    return s === 'LOW' || s === 'MEDIUM' || s === 'HIGH' || s === 'XHIGH' ? s : fallback;
+  };
+  const reasoningLevel = validReasoning(b.reasoningLevel, 'HIGH');
+
   db.prepare(`
     INSERT INTO assistants (
-      id, name, provider, provider_id, model, system_prompt, personality,
+      id, name, provider, provider_id, model, reasoning_level, system_prompt, personality,
       communication_style, language_preference, role, project_context,
       memory_enabled, memory_summary, tool_permissions, can_collaborate,
       avatar_color, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     name,
     provider,
     providerId,
     model,
+    reasoningLevel,
     String(b.systemPrompt || ''),
     String(b.personality || ''),
     String(b.communicationStyle || ''),
@@ -367,11 +242,16 @@ app.put('/api/assistants/:id', (req: Request, res: Response) => {
     provider === 'gemini'
       ? sanitizeGeminiModel(String(b.model ?? existing.model))
       : String(b.model ?? existing.model);
+  const rawReasoning = String(b.reasoningLevel ?? existing.reasoningLevel ?? 'HIGH').toUpperCase();
+  const reasoningLevel: ReasoningLevel =
+    rawReasoning === 'LOW' || rawReasoning === 'MEDIUM' || rawReasoning === 'HIGH' || rawReasoning === 'XHIGH'
+      ? rawReasoning
+      : 'HIGH';
 
   const now = new Date().toISOString();
   db.prepare(`
     UPDATE assistants SET
-      name = ?, provider = ?, provider_id = ?, model = ?, system_prompt = ?,
+      name = ?, provider = ?, provider_id = ?, model = ?, reasoning_level = ?, system_prompt = ?,
       personality = ?, communication_style = ?, language_preference = ?, role = ?,
       project_context = ?, memory_enabled = ?, memory_summary = ?,
       tool_permissions = ?, can_collaborate = ?, avatar_color = ?, updated_at = ?
@@ -381,6 +261,7 @@ app.put('/api/assistants/:id', (req: Request, res: Response) => {
     provider,
     String(b.providerId ?? existing.providerId),
     model,
+    reasoningLevel,
     String(b.systemPrompt ?? existing.systemPrompt),
     String(b.personality ?? existing.personality),
     String(b.communicationStyle ?? existing.communicationStyle),
@@ -721,7 +602,12 @@ app.post('/api/conversations/:id/stream', async (req: Request, res: Response) =>
       sendEvent('user_message', savedUser);
 
       // Auto-title conversation on first user message
-      if (conv.title === 'New Studio Session' || conv.title === 'New Chat') {
+      if (
+        conv.title === 'New Studio Session' ||
+        conv.title === 'New Chat' ||
+        conv.title === 'New Nexora Chat' ||
+        conv.title === 'Nexora AI Chat'
+      ) {
         const autoTitle = userText.slice(0, 48) + (userText.length > 48 ? '...' : '');
         db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(autoTitle, conversationId);
         sendEvent('conversation_updated', { id: conversationId, title: autoTitle });
@@ -1475,6 +1361,63 @@ app.delete('/api/files/:id', (req: Request, res: Response) => {
   res.json({ files: listProjectFiles() });
 });
 
+app.post('/api/files/android-audit', (_req: Request, res: Response) => {
+  try {
+    const report = runAndroidApkAuditReport();
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Android audit failed') });
+  }
+});
+
+app.get('/api/files/export', (_req: Request, res: Response) => {
+  const safeFiles = listProjectFiles().filter((f) => !isSensitiveFilePath(f.path));
+  res.json({
+    exportedAt: new Date().toISOString(),
+    project: 'JARVIS AI Ultra Pro Max',
+    fileCount: safeFiles.length,
+    files: safeFiles.map((f) => ({
+      path: f.path,
+      language: f.language,
+      source: f.source,
+      content: redactSecrets(f.content),
+    })),
+  });
+});
+
+app.post('/api/files/propose-patch', (req: Request, res: Response) => {
+  const filePath = String(req.body?.filePath || '').trim().replace(/^\/+/, '');
+  const proposedContent = redactSecrets(String(req.body?.proposedContent || ''));
+  const summary = redactSecrets(String(req.body?.summary || 'Manual editor patch')).trim();
+  if (!filePath || !proposedContent) {
+    res.status(400).json({ error: 'filePath and proposedContent are required.' });
+    return;
+  }
+  if (isSensitiveFilePath(filePath)) {
+    res.status(403).json({ error: 'Modifying sensitive secret or keystore files is blocked.' });
+    return;
+  }
+  const existing = listProjectFiles().find((f) => f.path === filePath);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO pending_patches (id, file_path, original_content, proposed_content, summary, assistant_id, assistant_name, provider_used, task_id, status, created_at)
+    VALUES (?, ?, ?, ?, ?, 'manual-editor', 'Jishant (Workbench Editor)', 'local', NULL, 'pending', ?)
+  `).run(id, filePath, existing ? existing.content : '', proposedContent, summary, now);
+
+  recordAuditEntry({
+    actor: 'Workbench Editor',
+    provider: 'local',
+    action: 'propose_patch',
+    target: filePath,
+    status: 'proposed',
+    details: summary,
+    commitSha: null,
+  });
+
+  res.status(201).json({ patches: listPendingPatches() });
+});
+
 app.post('/api/patches/:id/approve', (req: Request, res: Response) => {
   const id = String(req.params.id);
   const patch = listPendingPatches().find((p) => p.id === id);
@@ -1677,6 +1620,18 @@ app.post('/api/support-team/tasks/:id/commit', async (req: Request, res: Respons
 app.delete('/api/support-team/tasks/:id', (req: Request, res: Response) => {
   deleteSupportTask(String(req.params.id));
   res.json({ tasks: listSupportTasks() });
+});
+
+app.use('/api/*', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use((err: unknown, _req: Request, res: Response, next: express.NextFunction) => {
+  if (err && typeof err === 'object' && 'status' in err && (err as { status?: number }).status === 400) {
+    res.status(400).json({ error: 'Invalid JSON request payload.' });
+    return;
+  }
+  next(err);
 });
 
 // ========================
