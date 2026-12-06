@@ -98,11 +98,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 when {
-                    state.pinLocked -> PinUnlockScreen(
-                        errorMessage = state.errorBanner,
-                        onUnlock = { pin -> viewModel.verifyPin(pin) }
-                    )
-
                     state.backendUrl.isBlank() && !state.offlineBypassSetup -> FirstRunSetupScreen(
                         busyAction = state.busyAction,
                         errorMessage = state.errorBanner,
