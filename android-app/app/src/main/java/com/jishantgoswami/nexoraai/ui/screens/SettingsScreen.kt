@@ -155,7 +155,7 @@ fun SettingsScreen(
                     if (state.quickSearchLoading) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    state.quickSearchResponse?.items?.forEach { item ->
+                    state.quickSearchResponse?.results?.forEach { item ->
                         Surface(
                             color = NexoraColors.Canvas,
                             shape = RoundedCornerShape(8.dp),
