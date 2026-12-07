@@ -1219,7 +1219,7 @@ private fun MemoryAndNotesSection(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Checkbox(checked = t.done, onCheckedChange = { viewModel.toggleOfflineTask(t.id) })
+                                Checkbox(checked = t.completed, onCheckedChange = { viewModel.toggleOfflineTask(t.id) })
                                 Text(t.title, color = NexoraColors.TextPrimary, fontSize = 13.sp)
                             }
                             IconButton(onClick = { viewModel.deleteOfflineTask(t.id) }) {
