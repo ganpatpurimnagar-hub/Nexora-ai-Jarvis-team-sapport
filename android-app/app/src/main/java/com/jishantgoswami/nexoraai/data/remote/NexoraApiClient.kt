@@ -57,7 +57,7 @@ class NexoraApiClient(
         endpoint: String,
         defaultModel: String,
         apiKey: String? = null
-    ): ProviderListResponse =
+    ): ProvidersResponse =
         request("POST", "/api/providers", json.encodeToString(SaveProviderRequest.serializer(), SaveProviderRequest(id, name, type, endpoint, defaultModel, apiKey)))
 
     suspend fun testProvider(
