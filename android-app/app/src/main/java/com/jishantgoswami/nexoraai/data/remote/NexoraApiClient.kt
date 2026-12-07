@@ -67,6 +67,51 @@ class NexoraApiClient(
     suspend fun deleteMessage(id: String): MessagesResponse =
         request("DELETE", "/api/messages/${enc(id)}")
 
+
+    suspend fun uploadFiles(files: List<Pair<String, String>>): FilesResponse {
+        val payload = UploadFilesRequest(files.map { UploadFileItem(it.first, it.second) })
+        request<FilesResponse>("POST", "/api/files", json.encodeToString(UploadFilesRequest.serializer(), payload))
+        return getFilesAndPatches()
+    }
+
+    suspend fun deleteFile(id: String): FilesResponse {
+        request<FilesOnlyResponse>("DELETE", "/api/files/${enc(id)}")
+        return getFilesAndPatches()
+    }
+
+    suspend fun proposeManualPatch(filePath: String, proposedContent: String, summary: String): FilesResponse {
+        request<PatchesResponse>(
+            "POST", "/api/files/propose-patch",
+            json.encodeToString(ProposePatchRequest.serializer(), ProposePatchRequest(filePath, proposedContent, summary))
+        )
+        return getFilesAndPatches()
+    }
+
+    suspend fun approvePatch(id: String): FilesResponse {
+        request<FilesResponse>("POST", "/api/patches/${enc(id)}/approve")
+        return getFilesAndPatches()
+    }
+
+    suspend fun rejectPatch(id: String): FilesResponse {
+        request<PatchesResponse>("POST", "/api/patches/${enc(id)}/reject", "{}")
+        return getFilesAndPatches()
+    }
+
+    suspend fun runStaticDiagnostics(): StaticDiagnosticsResponse =
+        request("POST", "/api/files/diagnostics", """{"path":null}""")
+
+    suspend fun runAndroidAudit(): AndroidAuditReport =
+        request("POST", "/api/files/android-audit", "{}")
+
+    suspend fun exportFilesBundleRaw(): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/files/export")).get().build()
+        http.newCall(req).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: ${text.take(300)}")
+            text
+        }
+    }
+
     suspend fun summarizeConversation(id: String, saveToMemory: Boolean): SummaryResponse =
         request(
             "POST", "/api/conversations/${enc(id)}/summarize",
@@ -163,6 +208,12 @@ class NexoraApiClient(
         return base + "/" + path.trimStart('/')
     }
     private fun enc(value: String) = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    @Serializable private data class UploadFileItem(val path: String, val content: String, val source: String = "upload")
+    @Serializable private data class UploadFilesRequest(val files: List<UploadFileItem>)
+    @Serializable private data class FilesOnlyResponse(val files: List<ProjectFile> = emptyList())
+    @Serializable private data class PatchesResponse(val patches: List<PendingPatch> = emptyList())
+    @Serializable private data class ProposePatchRequest(val filePath: String, val proposedContent: String, val summary: String)
 
     @Serializable private data class ConversationCreateRequest(
         val title: String,
