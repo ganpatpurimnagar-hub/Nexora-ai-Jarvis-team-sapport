@@ -65,8 +65,6 @@ data class CommitSha(val path:String="", val sha:String="")
 @Serializable
 data class SupportTaskLog(val timestamp:String="", val stage:String="", val message:String="")
 @Serializable
-data class StaticDiagnosticsResponse(val passed:Boolean=false, val summary:String="", val checks:List<SupportTestCheck> = emptyList())
-@Serializable
 data class QuickSearchResponse(val query:String="", val results:List<QuickSearchResult> = emptyList())
 @Serializable
 data class QuickSearchResult(val title:String="", val url:String="", val snippet:String="")
