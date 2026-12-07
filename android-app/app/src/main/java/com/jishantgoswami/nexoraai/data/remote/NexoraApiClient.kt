@@ -181,6 +181,46 @@ class NexoraApiClient(
     suspend fun deleteSupportTask(taskId: String): SupportTasksResponse =
         request("DELETE", "/api/support-team/tasks/${enc(taskId)}")
 
+    suspend fun createAssistant(assistant: Assistant): AssistantMutationResponse =
+        request("POST", "/api/assistants", json.encodeToString(Assistant.serializer(), assistant))
+
+    suspend fun updateAssistant(id: String, assistant: Assistant): AssistantMutationResponse =
+        request("PUT", "/api/assistants/${enc(id)}", json.encodeToString(Assistant.serializer(), assistant))
+
+    suspend fun duplicateAssistant(id: String): AssistantMutationResponse =
+        request("POST", "/api/assistants/${enc(id)}/duplicate")
+
+    suspend fun deleteAssistant(id: String): AssistantsResponse =
+        request("DELETE", "/api/assistants/${enc(id)}")
+
+    suspend fun createTeam(
+        name: String, description: String, coordinatorId: String?, sharedInstructions: String,
+        sharedMemory: String, members: List<Pair<String, String>>
+    ): TeamMutationResponse = request(
+        "POST", "/api/teams",
+        json.encodeToString(TeamCreateRequest.serializer(), TeamCreateRequest(
+            name, description, coordinatorId, sharedInstructions, sharedMemory,
+            members.map { TeamMemberRequest(it.first, it.second) }
+        ))
+    )
+
+    suspend fun deleteTeam(id: String): TeamsResponse = request("DELETE", "/api/teams/${enc(id)}")
+
+    suspend fun createTask(
+        title: String, description: String, assistantId: String? = null, teamId: String? = null
+    ): TaskMutationResponse = request(
+        "POST", "/api/tasks",
+        json.encodeToString(TaskCreateRequest.serializer(), TaskCreateRequest(title, description, assistantId, teamId))
+    )
+
+    suspend fun executeTask(id: String): TaskExecutionResponse =
+        request("POST", "/api/tasks/${enc(id)}/execute")
+
+    suspend fun stopTask(id: String): TasksResponse =
+        request("POST", "/api/tasks/${enc(id)}/stop")
+
+    suspend fun deleteTask(id: String): TasksResponse = request("DELETE", "/api/tasks/${enc(id)}")
+
     fun parseSseEvent(event: String, payload: String): StreamEvent = runCatching {
         when (event) {
             "user_message" -> StreamEvent.UserMessage(json.decodeFromString<ChatMessage>(payload))
