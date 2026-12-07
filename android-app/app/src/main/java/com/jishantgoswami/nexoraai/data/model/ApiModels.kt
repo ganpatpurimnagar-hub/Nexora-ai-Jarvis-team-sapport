@@ -91,4 +91,10 @@ sealed class StreamEvent {
 @Serializable private data class GitHubCommitRequest(val workingBranch: String, val commitMessage: String, val createPr: Boolean)
 @Serializable private data class GitHubPatRequest(val token: String, val repo: String, val branch: String)
 @Serializable private data class MessageEditRequest(val content: String)
+@Serializable data class ProviderTestResponse(
+    val ok: Boolean = false,
+    val message: String = "",
+    val modelUsed: String = "",
+    val providers: List<ProviderConfig> = emptyList()
+)
 @Serializable private data class ProviderDeleteResponse(val providers: List<ProviderConfig> = emptyList())
