@@ -75,3 +75,7 @@ sealed class StreamEvent {
     val tasks: List<SupportCodingTask> = emptyList(),
     val patches: List<PendingPatch> = emptyList()
 )
+@Serializable data class AssistantMutationResponse(val assistant: Assistant? = null, val assistants: List<Assistant> = emptyList())
+@Serializable data class TeamMutationResponse(val team: Team? = null, val teams: List<Team> = emptyList())
+@Serializable data class TaskMutationResponse(val task: StudioTask? = null, val tasks: List<StudioTask> = emptyList())
+@Serializable data class TaskExecutionResponse(val started: Boolean = false, val taskId: String = "")
