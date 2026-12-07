@@ -22,7 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -98,11 +97,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 when {
-                    state.pinLocked -> PinUnlockScreen(
-                        errorMessage = state.errorBanner,
-                        onUnlock = { pin -> viewModel.verifyPin(pin) }
-                    )
-
                     state.backendUrl.isBlank() && !state.offlineBypassSetup -> FirstRunSetupScreen(
                         busyAction = state.busyAction,
                         errorMessage = state.errorBanner,
@@ -431,59 +425,3 @@ private fun FirstRunSetupScreen(
     }
 }
 
-@Composable
-private fun PinUnlockScreen(
-    errorMessage: String?,
-    onUnlock: (String) -> Boolean
-) {
-    var pinInput by remember { mutableStateOf("") }
-
-    Surface(
-        color = NexoraColors.Canvas,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                color = NexoraColors.Surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, NexoraColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Filled.Security, contentDescription = null, tint = NexoraColors.Neon, modifier = Modifier.size(32.dp))
-                    Text("Nexora AI Locked", color = NexoraColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it },
-                        label = { Text("Enter Device PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(errorMessage, color = NexoraColors.Danger, fontSize = 12.sp)
-                    }
-                    Button(
-                        onClick = { onUnlock(pinInput) },
-                        enabled = pinInput.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NexoraColors.Neon,
-                            contentColor = NexoraColors.Canvas
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Unlock", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
