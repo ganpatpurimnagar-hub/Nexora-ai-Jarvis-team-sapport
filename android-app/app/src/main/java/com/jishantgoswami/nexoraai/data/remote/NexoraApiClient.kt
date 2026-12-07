@@ -148,6 +148,39 @@ class NexoraApiClient(
         )
 
 
+    suspend fun createSupportTask(
+        instruction: String,
+        repo: String? = null,
+        baseBranch: String? = null,
+        featureBranch: String? = null,
+        providerId: String? = null
+    ): SupportTaskMutationResponse = request(
+        "POST", "/api/support-team/tasks",
+        json.encodeToString(
+            SupportTaskCreateRequest.serializer(),
+            SupportTaskCreateRequest(instruction, providerId, repo, baseBranch, featureBranch)
+        )
+    )
+
+    suspend fun clarifySupportTask(taskId: String, answer: String): SupportTaskMutationResponse =
+        request("POST", "/api/support-team/tasks/${enc(taskId)}/clarify", json.encodeToString(ClarifySupportTaskRequest.serializer(), ClarifySupportTaskRequest(answer)))
+
+    suspend fun approveSupportPlan(taskId: String, explicitSecurityApproved: Boolean): SupportTaskMutationResponse =
+        request("POST", "/api/support-team/tasks/${enc(taskId)}/approve-plan", json.encodeToString(ApproveSupportPlanRequest.serializer(), ApproveSupportPlanRequest(explicitSecurityApproved)))
+
+    suspend fun commitSupportTask(
+        taskId: String,
+        explicitApproveCommit: Boolean,
+        commitMessage: String? = null,
+        createPr: Boolean = false
+    ): SupportTaskMutationResponse = request(
+        "POST", "/api/support-team/tasks/${enc(taskId)}/commit",
+        json.encodeToString(CommitSupportTaskRequest.serializer(), CommitSupportTaskRequest(explicitApproveCommit, commitMessage, createPr))
+    )
+
+    suspend fun deleteSupportTask(taskId: String): SupportTasksResponse =
+        request("DELETE", "/api/support-team/tasks/${enc(taskId)}")
+
     fun parseSseEvent(event: String, payload: String): StreamEvent = runCatching {
         when (event) {
             "user_message" -> StreamEvent.UserMessage(json.decodeFromString<ChatMessage>(payload))
