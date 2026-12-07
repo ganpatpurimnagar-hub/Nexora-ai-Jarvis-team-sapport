@@ -221,6 +221,44 @@ class NexoraApiClient(
 
     suspend fun deleteTask(id: String): TasksResponse = request("DELETE", "/api/tasks/${enc(id)}")
 
+    suspend fun getGitHubAuthUrl(): GitHubAuthUrlResponse = request("GET", "/api/github/auth/url")
+    suspend fun disconnectGitHub(): GitHubStatus = request("POST", "/api/github/disconnect", "{}")
+    suspend fun connectGitHubPat(token: String, repo: String, branch: String): GitHubStatus =
+        request("POST", "/api/github/connect-pat", json.encodeToString(GitHubPatRequest.serializer(), GitHubPatRequest(token, repo, branch)))
+    suspend fun getGitHubRepos(): GitHubReposResponse = request("GET", "/api/github/repos")
+    suspend fun getGitHubBranches(repo: String): GitHubBranchesResponse =
+        request("GET", "/api/github/branches?repo=${enc(repo)}")
+    suspend fun updateGitHubConfig(repo: String, baseBranch: String, workingBranch: String, projectDir: String): GitHubStatus =
+        request("PUT", "/api/github/config", json.encodeToString(GitHubConfigRequest.serializer(), GitHubConfigRequest(repo, baseBranch, workingBranch, projectDir)))
+    suspend fun browseGitHubTree(repo: String, branch: String, path: String): GitHubTreeResponse =
+        request("GET", "/api/github/tree?repo=${enc(repo)}&branch=${enc(branch)}&path=${enc(path)}")
+    suspend fun importGitHubFiles(repo: String, branch: String, dir: String): GitHubImportResponse =
+        request("POST", "/api/github/import", json.encodeToString(GitHubImportRequest.serializer(), GitHubImportRequest(repo, branch, dir)))
+    suspend fun importSingleGitHubFile(repo: String, branch: String, path: String): GitHubImportFileResponse =
+        request("POST", "/api/github/import-file", json.encodeToString(GitHubImportFileRequest.serializer(), GitHubImportFileRequest(repo, branch, path)))
+    suspend fun prepareGitHubCommit(workingBranch: String, commitMessage: String, createPr: Boolean): GitHubCommitResponse =
+        request("POST", "/api/github/prepare-commit", json.encodeToString(GitHubCommitRequest.serializer(), GitHubCommitRequest(workingBranch, commitMessage, createPr)))
+    suspend fun getGitHubBuilds(repo: String, branch: String): BuildWorkflowInfo =
+        request("GET", "/api/github/builds?repo=${enc(repo)}&branch=${enc(branch)}")
+    suspend fun dispatchGitHubBuild(repo: String, branch: String, workflowId: String, userApproved: Boolean): GitHubDispatchResponse =
+        request("POST", "/api/github/builds/dispatch", json.encodeToString(GitHubDispatchRequest.serializer(), GitHubDispatchRequest(repo, branch, workflowId, userApproved)))
+
+    suspend fun updateTeam(
+        id: String, name: String? = null, description: String? = null, coordinatorId: String? = null,
+        sharedInstructions: String? = null, sharedMemory: String? = null, members: List<Pair<String, String>>? = null
+    ): TeamMutationResponse = request(
+        "PUT", "/api/teams/${enc(id)}",
+        json.encodeToString(TeamUpdateRequest.serializer(), TeamUpdateRequest(
+            name, description, coordinatorId, sharedInstructions, sharedMemory,
+            members?.map { TeamMemberRequest(it.first, it.second) }
+        ))
+    )
+    suspend fun updateMemory(id: String, category: String? = null, title: String? = null, content: String? = null): MemoryResponse =
+        request("PUT", "/api/memory/${enc(id)}", json.encodeToString(MemoryUpdateRequest.serializer(), MemoryUpdateRequest(category, title, content)))
+    suspend fun editMessage(id: String, content: String): MessagesResponse =
+        request("PUT", "/api/messages/${enc(id)}", json.encodeToString(MessageEditRequest.serializer(), MessageEditRequest(content)))
+    suspend fun deleteProvider(id: String): ProvidersResponse = request("DELETE", "/api/providers/${enc(id)}")
+
     fun parseSseEvent(event: String, payload: String): StreamEvent = runCatching {
         when (event) {
             "user_message" -> StreamEvent.UserMessage(json.decodeFromString<ChatMessage>(payload))
