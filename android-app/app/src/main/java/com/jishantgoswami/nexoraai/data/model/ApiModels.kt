@@ -70,3 +70,8 @@ sealed class StreamEvent {
 @Serializable data class ConversationMutationResponse(val conversation: Conversation? = null, val conversations: List<Conversation> = emptyList())
 @Serializable data class ClearMessagesResponse(val ok: Boolean = false, val messages: List<ChatMessage> = emptyList())
 @Serializable data class SummaryResponse(val message: ChatMessage? = null)
+@Serializable data class SupportTaskMutationResponse(
+    val task: SupportCodingTask? = null,
+    val tasks: List<SupportCodingTask> = emptyList(),
+    val patches: List<PendingPatch> = emptyList()
+)
