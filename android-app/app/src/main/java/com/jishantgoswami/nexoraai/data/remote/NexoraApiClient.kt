@@ -68,8 +68,8 @@ class NexoraApiClient(
         request("DELETE", "/api/messages/${enc(id)}")
 
 
-    suspend fun uploadFiles(files: List<Pair<String, String>>): FilesResponse {
-        val payload = UploadFilesRequest(files.map { UploadFileItem(it.first, it.second) })
+    suspend fun uploadFiles(files: List<Triple<String, String, String>>): FilesResponse {
+        val payload = UploadFilesRequest(files.map { UploadFileItem(it.first, it.second, it.third) })
         request<FilesResponse>("POST", "/api/files", json.encodeToString(UploadFilesRequest.serializer(), payload))
         return getFilesAndPatches()
     }
@@ -103,7 +103,7 @@ class NexoraApiClient(
     suspend fun runAndroidAudit(): AndroidAuditReport =
         request("POST", "/api/files/android-audit", "{}")
 
-    suspend fun exportFilesBundleRaw(): String = withContext(Dispatchers.IO) {
+    suspend fun exportFilesBundleRaw(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url("/api/files/export")).get().build()
         http.newCall(req).execute().use { response ->
             val text = response.body?.string().orEmpty()
