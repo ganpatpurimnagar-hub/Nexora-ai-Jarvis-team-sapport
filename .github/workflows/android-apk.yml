@@ -7,6 +7,7 @@ on:
       - 'main'
       - 'feature/**'
       - 'grok/**'
+      - 'fix/**'
     paths:
       - 'android-app/**'
       - '.github/workflows/android-apk.yml'
