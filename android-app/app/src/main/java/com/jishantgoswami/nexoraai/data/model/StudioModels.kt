@@ -1,6 +1,7 @@
 package com.jishantgoswami.nexoraai.data.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 
 @Serializable
 data class ProviderConfig(val id:String="", val name:String="", val type:String="custom", val connectionType:String="manual_handoff", val endpoint:String="", val defaultModel:String="", val hasKey:Boolean=false, val keySource:String="none", val maskedKey:String="", val capabilities:List<String> = emptyList(), val limitations:String="", val manualHandoffUrl:String?=null, val supportsApi:Boolean=false, val status:String="untested", val lastError:String?=null, val lastCheckedAt:String?=null, val updatedAt:String="")
@@ -39,7 +40,7 @@ data class OfflineLocalTask(val id:String="", val title:String="", val completed
 @Serializable
 data class GitHubStatus(val connected:Boolean=false, val oauthConfigured:Boolean=false, val authMethod:String="none", val username:String?=null, val avatarUrl:String?=null, val selectedRepo:String="", val selectedBranch:String="", val workingBranch:String="", val projectDir:String="", val updatedAt:String?=null)
 @Serializable
-data class GitHubRepoInfo(val fullName:String="", val name:String="", val private:Boolean=false, val defaultBranch:String="main", val description:String?=null, val htmlUrl:String="")
+data class GitHubRepoInfo(val fullName:String="", val name:String="", @SerialName("private") val isPrivate:Boolean=false, val defaultBranch:String="main", val description:String?=null, val htmlUrl:String="")
 @Serializable
 data class GitHubBranchInfo(val name:String="", val protected:Boolean=false, val sha:String="")
 @Serializable
