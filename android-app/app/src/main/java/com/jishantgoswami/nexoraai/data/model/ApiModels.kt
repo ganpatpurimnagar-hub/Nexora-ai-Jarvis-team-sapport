@@ -11,6 +11,17 @@ import kotlinx.serialization.Serializable
 @Serializable data class FilesResponse(val files: List<ProjectFile> = emptyList(), val patches: List<PendingPatch> = emptyList())
 @Serializable data class MemoryResponse(val entries: List<MemoryEntry> = emptyList())
 @Serializable data class AuditResponse(val entries: List<AuditEntry> = emptyList())
+@Serializable data class StaticDiagnosticFinding(
+    val file: String = "",
+    val line: Int = 0,
+    val severity: String = "low",
+    val issue: String = ""
+)
+@Serializable data class StaticDiagnosticsResponse(
+    val scannedFiles: Int = 0,
+    val findings: List<StaticDiagnosticFinding> = emptyList(),
+    val note: String? = null
+)
 @Serializable data class SupportTasksResponse(val tasks: List<SupportCodingTask> = emptyList(), val patches: List<PendingPatch> = emptyList())
 @Serializable data class AndroidAuditFinding(
     val category: String = "",
