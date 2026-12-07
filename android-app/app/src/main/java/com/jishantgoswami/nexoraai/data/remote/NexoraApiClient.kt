@@ -44,6 +44,35 @@ class NexoraApiClient(
     suspend fun getSupportTasks(): SupportTasksResponse = request("GET", "/api/support-team/tasks")
     suspend fun getGitHubStatus(): GitHubStatus = request("GET", "/api/github/status")
     suspend fun getAuditTrail(): AuditResponse = request("GET", "/api/audit")
+    suspend fun createMemory(category: String, title: String, content: String): MemoryResponse =
+        request("POST", "/api/memory", json.encodeToString(MemoryCreateRequest.serializer(), MemoryCreateRequest(category, title, content)))
+
+    suspend fun deleteMemory(id: String): MemoryResponse =
+        request("DELETE", "/api/memory/${enc(id)}")
+
+    suspend fun saveProvider(
+        id: String? = null,
+        name: String,
+        type: String,
+        endpoint: String,
+        defaultModel: String,
+        apiKey: String? = null
+    ): ProviderListResponse =
+        request("POST", "/api/providers", json.encodeToString(SaveProviderRequest.serializer(), SaveProviderRequest(id, name, type, endpoint, defaultModel, apiKey)))
+
+    suspend fun testProvider(
+        providerId: String,
+        type: String,
+        endpoint: String? = null,
+        model: String? = null,
+        apiKey: String? = null
+    ): ProviderTestResponse =
+        request("POST", "/api/providers/test", json.encodeToString(TestProviderRequest.serializer(), TestProviderRequest(providerId, type, endpoint, model, apiKey)))
+
+    suspend fun quickSearch(mode: String, query: String, language: String? = null): QuickSearchResponse =
+        request("POST", "/api/tools/quick-search", json.encodeToString(QuickSearchRequest.serializer(), QuickSearchRequest(mode, query, language)))
+
+
     suspend fun createConversation(
         title: String,
         mode: String,
@@ -208,6 +237,17 @@ class NexoraApiClient(
         return base + "/" + path.trimStart('/')
     }
     private fun enc(value: String) = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    @Serializable private data class MemoryCreateRequest(val category: String, val title: String, val content: String)
+    @Serializable private data class SaveProviderRequest(
+        val id: String? = null, val name: String, val type: String, val endpoint: String,
+        val defaultModel: String, val apiKey: String? = null
+    )
+    @Serializable private data class TestProviderRequest(
+        val providerId: String, val type: String, val endpoint: String? = null,
+        val model: String? = null, val apiKey: String? = null
+    )
+    @Serializable private data class QuickSearchRequest(val mode: String, val query: String, val language: String? = null)
 
     @Serializable private data class UploadFileItem(val path: String, val content: String, val source: String = "upload")
     @Serializable private data class UploadFilesRequest(val files: List<UploadFileItem>)
