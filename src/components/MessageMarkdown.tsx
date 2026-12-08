@@ -2,6 +2,7 @@ import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy, ExternalLink } from 'lucide-react';
+import { toSafeExternalUrl } from '../services/api';
 
 interface MessageMarkdownProps {
   content: string;
@@ -100,17 +101,23 @@ export function MessageMarkdown({ content }: MessageMarkdownProps) {
               {children}
             </td>
           ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-[#10F5A0] underline decoration-[#10F5A0]/50 underline-offset-2 hover:decoration-[#10F5A0]"
-            >
-              <span>{children}</span>
-              <ExternalLink className="h-3 w-3 shrink-0" />
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const safeHref = toSafeExternalUrl(href);
+            if (!safeHref) {
+              return <span className="font-mono text-slate-400">{children}</span>;
+            }
+            return (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-[#10F5A0] underline decoration-[#10F5A0]/50 underline-offset-2 hover:decoration-[#10F5A0]"
+              >
+                <span>{children}</span>
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </a>
+            );
+          },
           code: ({ className, children }) => {
             const raw = String(children).replace(/\n$/, '');
             const match = /language-([\w+-]+)/.exec(className || '');

@@ -41,18 +41,219 @@ export interface OfflineSnapshot {
 const SNAPSHOT_KEY = 'jarvis_studio_offline_snapshot_v1';
 const NOTES_KEY = 'jarvis_studio_offline_notes_v1';
 const LOCAL_TASKS_KEY = 'jarvis_studio_offline_tasks_v1';
+const API_TOKEN_SESSION_KEY = 'nexora_api_token_v1';
+const BACKEND_URL_KEY = 'nexora_backend_url_v1';
+
+export interface HealthStatus {
+  ok: boolean;
+  status: string;
+  service: string;
+  version: string;
+  database: string;
+  geminiConfigured: boolean;
+  configuredModel: string;
+  fallbackModel?: string;
+  cloudRun?: boolean;
+  cloudRunService?: string | null;
+  publicUrl?: string | null;
+}
+
+export class ApiError extends Error {
+  status: number;
+  authRequired: boolean;
+
+  constructor(message: string, status: number, authRequired = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.authRequired = authRequired;
+  }
+}
+
+export function getApiToken(): string {
+  try {
+    return typeof sessionStorage !== 'undefined'
+      ? (sessionStorage.getItem(API_TOKEN_SESSION_KEY) || '').trim()
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const clean = token.trim();
+    if (clean) {
+      sessionStorage.setItem(API_TOKEN_SESSION_KEY, clean);
+    } else {
+      sessionStorage.removeItem(API_TOKEN_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearApiToken(): void {
+  setApiToken('');
+}
+
+function getEnvBackendUrl(): string {
+  try {
+    const envObj = (import.meta as { env?: Record<string, string | undefined> }).env;
+    return (envObj?.VITE_BACKEND_URL || '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function validateBackendBaseUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return { ok: true, url: '' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Only HTTPS Cloud Run URLs are allowed for remote backend override.' };
+    }
+    if (parsed.username || parsed.password) {
+      return { ok: false, error: 'Embedded credentials in URL are not allowed.' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host.startsWith('127.')
+    ) {
+      return { ok: false, error: 'Localhost and private network addresses cannot be used as remote backend URLs.' };
+    }
+    const portSuffix = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return { ok: true, url: `https://${host}${portSuffix}${cleanPath}` };
+  } catch {
+    return { ok: false, error: 'Invalid HTTPS URL format.' };
+  }
+}
+
+export function getBackendBaseUrl(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = (localStorage.getItem(BACKEND_URL_KEY) || '').trim();
+      if (saved) {
+        const validated = validateBackendBaseUrl(saved);
+        if (validated.ok && validated.url) return validated.url;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const envUrl = getEnvBackendUrl();
+  if (envUrl) {
+    const validated = validateBackendBaseUrl(envUrl);
+    if (validated.ok) return validated.url;
+  }
+  return '';
+}
+
+export function setBackendBaseUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const result = validateBackendBaseUrl(raw);
+  if (!result.ok) return result;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (result.url) localStorage.setItem(BACKEND_URL_KEY, result.url);
+      else localStorage.removeItem(BACKEND_URL_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return result;
+}
+
+export function resolveApiUrl(path: string): string {
+  const base = getBackendBaseUrl();
+  if (!base) return path;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${base}${cleanPath}`;
+}
+
+export function toSafeExternalUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function buildAuthHeaders(extra?: HeadersInit): HeadersInit {
+  const token = getApiToken();
+  const base: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    base.Authorization = `Bearer ${token}`;
+  }
+  if (!extra) return base;
+  if (extra instanceof Headers) {
+    extra.forEach((value, key) => {
+      base[key] = value;
+    });
+    return base;
+  }
+  if (Array.isArray(extra)) {
+    for (const [k, v] of extra) {
+      base[k] = v;
+    }
+    return base;
+  }
+  return {
+    ...base,
+    ...extra,
+  };
+}
 
 export function saveOfflineSnapshot(partial: Partial<OfflineSnapshot>): void {
   try {
     const existing = loadOfflineSnapshot();
+    const incomingMessages =
+      partial.messagesByConv && typeof partial.messagesByConv === 'object'
+        ? Object.fromEntries(
+            Object.entries(partial.messagesByConv).map(([k, v]) => [
+              k,
+              Array.isArray(v) ? v : [],
+            ])
+          )
+        : {};
     const next: OfflineSnapshot = {
-      ...existing,
-      ...partial,
+      syncedAt: new Date().toISOString(),
+      assistants: Array.isArray(partial.assistants) ? partial.assistants : existing.assistants,
+      teams: Array.isArray(partial.teams) ? partial.teams : existing.teams,
+      conversations: Array.isArray(partial.conversations)
+        ? partial.conversations
+        : existing.conversations,
       messagesByConv: {
         ...existing.messagesByConv,
-        ...(partial.messagesByConv || {}),
+        ...incomingMessages,
       },
-      syncedAt: new Date().toISOString(),
+      tasks: Array.isArray(partial.tasks) ? partial.tasks : existing.tasks,
+      files: Array.isArray(partial.files) ? partial.files : existing.files,
+      memory: Array.isArray(partial.memory) ? partial.memory : existing.memory,
     };
     localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(next));
   } catch {
@@ -61,15 +262,7 @@ export function saveOfflineSnapshot(partial: Partial<OfflineSnapshot>): void {
 }
 
 export function loadOfflineSnapshot(): OfflineSnapshot {
-  try {
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
-    if (raw) {
-      return JSON.parse(raw) as OfflineSnapshot;
-    }
-  } catch {
-    // Ignore malformed cache
-  }
-  return {
+  const empty: OfflineSnapshot = {
     syncedAt: '',
     assistants: [],
     teams: [],
@@ -79,12 +272,40 @@ export function loadOfflineSnapshot(): OfflineSnapshot {
     files: [],
     memory: [],
   };
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<OfflineSnapshot> | null;
+      if (!parsed || typeof parsed !== 'object') return empty;
+      const rawMsgs =
+        parsed.messagesByConv && typeof parsed.messagesByConv === 'object'
+          ? parsed.messagesByConv
+          : {};
+      const safeMsgs = Object.fromEntries(
+        Object.entries(rawMsgs).map(([k, v]) => [k, Array.isArray(v) ? v : []])
+      );
+      return {
+        syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt : '',
+        assistants: Array.isArray(parsed.assistants) ? parsed.assistants : [],
+        teams: Array.isArray(parsed.teams) ? parsed.teams : [],
+        conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
+        messagesByConv: safeMsgs,
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        files: Array.isArray(parsed.files) ? parsed.files : [],
+        memory: Array.isArray(parsed.memory) ? parsed.memory : [],
+      };
+    }
+  } catch {
+    // Ignore malformed cache
+  }
+  return empty;
 }
 
 export function loadOfflineNotes(): OfflineNote[] {
   try {
     const raw = localStorage.getItem(NOTES_KEY);
-    return raw ? (JSON.parse(raw) as OfflineNote[]) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as OfflineNote[]) : [];
   } catch {
     return [];
   }
@@ -92,7 +313,7 @@ export function loadOfflineNotes(): OfflineNote[] {
 
 export function saveOfflineNotes(notes: OfflineNote[]): void {
   try {
-    localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+    localStorage.setItem(NOTES_KEY, JSON.stringify(Array.isArray(notes) ? notes : []));
   } catch {
     // ignore
   }
@@ -101,7 +322,8 @@ export function saveOfflineNotes(notes: OfflineNote[]): void {
 export function loadOfflineLocalTasks(): OfflineLocalTask[] {
   try {
     const raw = localStorage.getItem(LOCAL_TASKS_KEY);
-    return raw ? (JSON.parse(raw) as OfflineLocalTask[]) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as OfflineLocalTask[]) : [];
   } catch {
     return [];
   }
@@ -109,28 +331,33 @@ export function loadOfflineLocalTasks(): OfflineLocalTask[] {
 
 export function saveOfflineLocalTasks(tasks: OfflineLocalTask[]): void {
   try {
-    localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(tasks));
+    localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(Array.isArray(tasks) ? tasks : []));
   } catch {
     // ignore
   }
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
+    headers: buildAuthHeaders(init?.headers),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const authRequired = res.status === 401;
+    throw new ApiError(
+      data.error || (authRequired ? 'Authentication required (HTTP 401)' : `Request failed (${res.status})`),
+      res.status,
+      authRequired
+    );
   }
   return data as T;
 }
 
 export const studioApi = {
+  // Health & Cloud Run Status
+  getHealth: () => apiJson<HealthStatus>('/api/health'),
+
   // Providers
   getProviders: () => apiJson<{ providers: ProviderConfig[] }>('/api/providers'),
   saveProvider: (payload: {
@@ -590,18 +817,24 @@ export async function streamConversationTurn(
   callbacks: StreamCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
-  const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/stream`, {
-    method: 'POST',
-    signal,
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
+  const response = await fetch(
+    resolveApiUrl(`/api/conversations/${encodeURIComponent(conversationId)}/stream`),
+    {
+      method: 'POST',
+      signal,
+      headers: buildAuthHeaders(),
+      body: JSON.stringify(payload),
+    }
+  );
 
   if (!response.ok || !response.body) {
     const err = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
-    throw new Error(err.error || 'Failed to start stream');
+    const authRequired = response.status === 401;
+    throw new ApiError(
+      err.error || (authRequired ? 'Authentication required (HTTP 401)' : 'Failed to start stream'),
+      response.status,
+      authRequired
+    );
   }
 
   const reader = response.body.getReader();

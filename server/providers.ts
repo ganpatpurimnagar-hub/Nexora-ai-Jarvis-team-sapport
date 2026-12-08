@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type, type Content, type FunctionDeclaration, type GenerateContentResponse } from '@google/genai';
 import { PROVIDER_CATALOG, resolveProviderApiKey } from './db.ts';
 import { redactSecrets } from './security.ts';
-import { executeStudioTool, getAuthorizedTools, type ToolExecutionContext } from './tools.ts';
+import { executeStudioTool, getAuthorizedTools, validatePublicHttpUrl, type ToolExecutionContext } from './tools.ts';
 import type { Assistant, ProviderType, ReasoningLevel, ToolInvocationRecord } from '../src/types/studio.ts';
 
 export interface ProviderMessageInput {
@@ -38,10 +38,32 @@ const DEPRECATED_GEMINI_MODELS = new Set([
   'gemini-2.0-flash-thinking',
 ]);
 
+export function getConfiguredGeminiModel(): string {
+  const configured = (process.env.GEMINI_MODEL || '').trim();
+  if (configured && !DEPRECATED_GEMINI_MODELS.has(configured)) {
+    return configured;
+  }
+  return 'gemini-4-hydrogen';
+}
+
+export function getConfiguredGeminiFallbackModel(): string {
+  const configured = (process.env.GEMINI_FALLBACK_MODEL || '').trim();
+  if (configured && !DEPRECATED_GEMINI_MODELS.has(configured)) {
+    return configured;
+  }
+  return 'gemini-3.1-flash-lite';
+}
+
+export function getGeminiTimeoutMs(): number {
+  const parsed = Number(process.env.GEMINI_TIMEOUT_MS || 60000);
+  if (!Number.isFinite(parsed)) return 60000;
+  return Math.min(Math.max(parsed, 5000), 180000);
+}
+
 export function sanitizeGeminiModel(model: string): string {
   const cleaned = (model || '').trim();
   if (!cleaned || DEPRECATED_GEMINI_MODELS.has(cleaned)) {
-    return 'gemini-4-hydrogen';
+    return getConfiguredGeminiModel();
   }
   return cleaned;
 }
@@ -61,6 +83,34 @@ function withRequestTimeout(externalSignal?: AbortSignal, ms = 45000): AbortSign
   const timeoutSignal = AbortSignal.timeout(ms);
   if (!externalSignal) return timeoutSignal;
   return AbortSignal.any([externalSignal, timeoutSignal]);
+}
+
+function withPromiseTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Request timeout after ${ms}ms`));
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 export function formatProviderError(provider: ProviderType | string, err: unknown): string {
@@ -132,8 +182,8 @@ export async function testProviderConnection(params: {
     if (params.type === 'gemini') {
       return {
         ok: false,
-        message: 'Gemini API key is not present in the server environment (GEMINI_API_KEY). Configure it in Settings > Secrets.',
-        modelUsed: sanitizeGeminiModel(params.model || 'gemini-4-hydrogen'),
+        message: 'Gemini API key is not present in the server environment (GEMINI_API_KEY). Configure it in server environment secrets.',
+        modelUsed: sanitizeGeminiModel(params.model || getConfiguredGeminiModel()),
       };
     }
     return {
@@ -144,27 +194,41 @@ export async function testProviderConnection(params: {
   }
 
   if (params.type === 'gemini') {
-    const model = sanitizeGeminiModel(params.model || 'gemini-4-hydrogen');
-    try {
-      const ai = createGeminiClient(apiKey);
-      const response = await ai.models.generateContent({
-        model,
-        contents: 'Respond with exactly: OK',
-      });
-      return {
-        ok: true,
-        message: `Connected to Google Gemini (${model}). Response: ${(response.text || 'OK').trim().slice(0, 40)}`,
-        modelUsed: model,
-      };
-    } catch (err) {
-      return { ok: false, message: formatProviderError('Gemini', err), modelUsed: model };
+    const model = sanitizeGeminiModel(params.model || getConfiguredGeminiModel());
+    const fallbackModel = getConfiguredGeminiFallbackModel();
+    const candidates = fallbackModel !== model ? [model, fallbackModel] : [model];
+    const ai = createGeminiClient(apiKey);
+    let lastErr: unknown = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      try {
+        const response = await withPromiseTimeout(
+          ai.models.generateContent({
+            model: candidate,
+            contents: 'Respond with exactly: OK',
+          }),
+          Math.min(getGeminiTimeoutMs(), 25000)
+        );
+        return {
+          ok: true,
+          message: `Connected to Google Gemini (${candidate}). Response: ${(response.text || 'OK').trim().slice(0, 40)}`,
+          modelUsed: candidate,
+        };
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const transient = /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|high demand|overloaded|timed out|timeout/i.test(msg);
+        if (!transient || i === candidates.length - 1) break;
+      }
     }
+    return { ok: false, message: formatProviderError('Gemini', lastErr), modelUsed: model };
   }
 
   if (params.type === 'anthropic') {
     const baseEndpoint = (params.endpoint || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
     const model = params.model || 'claude-sonnet-4-20250514';
     try {
+      await validatePublicHttpUrl(baseEndpoint);
       const res = await fetch(`${baseEndpoint}/messages`, {
         method: 'POST',
         signal: withRequestTimeout(undefined, 20000),
@@ -214,6 +278,7 @@ export async function testProviderConnection(params: {
       : 'gpt-4o-mini');
 
   try {
+    await validatePublicHttpUrl(baseEndpoint);
     const res = await fetch(`${baseEndpoint}/chat/completions`, {
       method: 'POST',
       signal: withRequestTimeout(undefined, 20000),
@@ -375,7 +440,7 @@ export async function generateAssistantTurn(
     const buildModelConfig = (tryModel: string): Record<string, unknown> => {
       const cfg: Record<string, unknown> = { systemInstruction: safeSystem };
       if (toolsList.length > 0) cfg.tools = toolsList;
-      if (tryModel === 'gemini-4-hydrogen') {
+      if (tryModel.startsWith('gemini-4')) {
         cfg.thinkingConfig = { thinkingLevel: mapReasoningToThinking(assistant.reasoningLevel) };
       }
       return cfg;
@@ -383,6 +448,8 @@ export async function generateAssistantTurn(
 
     let finalText = '';
     let activeModel = model;
+    const timeoutMs = getGeminiTimeoutMs();
+    const fallbackModel = getConfiguredGeminiFallbackModel();
     const isTransientLimitOr503 = (err: unknown): boolean => {
       const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
       return (
@@ -396,27 +463,31 @@ export async function generateAssistantTurn(
 
     for (let round = 0; round < 4; round++) {
       if (abortSignal?.aborted) throw new Error('AbortError');
+      const candidateModels =
+        fallbackModel && fallbackModel !== activeModel
+          ? [activeModel, activeModel, fallbackModel]
+          : [activeModel, activeModel];
 
       if (toolsList.length === 0) {
-        const candidateModels =
-          activeModel === 'gemini-4-hydrogen'
-            ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']
-            : [activeModel, 'gemini-3.1-flash-lite'];
         let streamSuccess = false;
         let lastErr: unknown = null;
 
         for (let attempt = 0; attempt < candidateModels.length; attempt++) {
           const tryModel = candidateModels[attempt];
           if (attempt > 0) {
-            await new Promise((r) => setTimeout(r, 1200));
+            await new Promise((r) => setTimeout(r, attempt * 1100));
           }
           try {
             let attemptText = '';
-            const stream = await ai.models.generateContentStream({
-              model: tryModel,
-              contents,
-              config: buildModelConfig(tryModel),
-            });
+            const stream = await withPromiseTimeout(
+              ai.models.generateContentStream({
+                model: tryModel,
+                contents,
+                config: buildModelConfig(tryModel),
+              }),
+              timeoutMs,
+              abortSignal
+            );
             for await (const chunk of stream) {
               if (abortSignal?.aborted) throw new Error('AbortError');
               const c = chunk as GenerateContentResponse;
@@ -448,24 +519,24 @@ export async function generateAssistantTurn(
         break;
       }
 
-      const candidateModels =
-        activeModel === 'gemini-4-hydrogen'
-          ? ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']
-          : [activeModel, 'gemini-3.1-flash-lite'];
       let response: GenerateContentResponse | null = null;
       let lastToolErr: unknown = null;
 
       for (let attempt = 0; attempt < candidateModels.length; attempt++) {
         const tryModel = candidateModels[attempt];
         if (attempt > 0) {
-          await new Promise((r) => setTimeout(r, 1200));
+          await new Promise((r) => setTimeout(r, attempt * 1100));
         }
         try {
-          response = await ai.models.generateContent({
-            model: tryModel,
-            contents,
-            config: buildModelConfig(tryModel),
-          });
+          response = await withPromiseTimeout(
+            ai.models.generateContent({
+              model: tryModel,
+              contents,
+              config: buildModelConfig(tryModel),
+            }),
+            timeoutMs,
+            abortSignal
+          );
           activeModel = tryModel;
           break;
         } catch (err) {
@@ -540,6 +611,7 @@ export async function generateAssistantTurn(
   // Anthropic Claude Messages API
   if (assistant.provider === 'anthropic') {
     const endpoint = (resolved.row?.endpoint || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+    await validatePublicHttpUrl(endpoint);
     const model = assistant.model || resolved.row?.default_model || 'claude-sonnet-4-20250514';
     const anthropicMessages = [
       ...safeHistory.map((m) => ({
@@ -620,6 +692,7 @@ export async function generateAssistantTurn(
   if (!endpoint) {
     throw new Error(`No API endpoint configured for provider ${assistant.providerId}.`);
   }
+  await validatePublicHttpUrl(endpoint);
   const model = assistant.model || resolved.row?.default_model || 'grok-3';
 
   const openAiMessages: Array<Record<string, unknown>> = [

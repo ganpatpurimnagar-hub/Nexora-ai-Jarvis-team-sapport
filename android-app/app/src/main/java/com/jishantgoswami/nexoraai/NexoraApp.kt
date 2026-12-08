@@ -20,6 +20,9 @@ class NexoraApp : Application() {
         super.onCreate()
         securityStore = SecurityStore(this)
         offlineDb = NexoraOfflineDb(this)
-        apiClient = NexoraApiClient(baseUrlProvider = { securityStore.getBackendUrl() })
+        apiClient = NexoraApiClient(
+            baseUrlProvider = { securityStore.getBackendUrl() },
+            apiTokenProvider = { securityStore.getApiToken() }
+        )
     }
 }

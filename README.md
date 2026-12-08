@@ -1,87 +1,63 @@
 # Nexora AI · JARVIS AI Team Studio (Support)
 
-Multi-agent AI collaboration studio for **Nexora AI** + **JARVIS AI Ultra Pro Max**.
+Multi-agent AI collaboration studio for **Nexora AI** + **JARVIS AI Ultra Pro Max**, comprising:
+- **Web App + Express Backend (`src/`, `server/`, `server.ts`)** — React 19 + Vite + Express + SQLite + `@google/genai`
+- **Separate Native Android App (`android-app/`)** — Kotlin + Jetpack Compose (`com.jishantgoswami.nexoraai`), built cleanly via `.github/workflows/android-apk.yml`
 
-## Design goal
+Both apps stay cleanly separated and talk over HTTPS to the same hardened Node/Express backend where all Gemini API keys and GitHub secrets live strictly server-side.
 
-Download the project → install once → put only your keys in `.env` → run.  
-No extra code changes needed for normal use.
-
-## Quick start (only these steps)
+## Quick Start (Local)
 
 ```bash
-git clone https://github.com/ganpatpurimnagar-hub/Nexora-ai-Jarvis-team-sapport.git
-cd Nexora-ai-Jarvis-team-sapport
-
-# 1. Install dependencies (one time)
+# 1. Install dependencies
 npm install --legacy-peer-deps
 # or: bun install
 
-# 2. Create env file and put ONLY your keys
+# 2. Configure server-only secrets
 cp .env.example .env
-# Open .env and fill at least:
+# Fill at minimum:
 #   GEMINI_API_KEY=your_google_gemini_key
-# Optional but recommended on first run:
-#   APP_ACCESS_CODE=1234          (or any code you want)
 
-# 3. Start
+# 3. Start Express + Vite dev server
 npm run dev
-# or: bun run dev
 ```
 
 Open **http://localhost:3000**
 
-### Unlock screen
-- If you set `APP_ACCESS_CODE` in `.env` **before first start**, use that code.
-- If you left it empty, a default hash is seeded. You can change the code later from inside the app (Settings).
+## Production & Google Cloud Run
 
-### Production
 ```bash
+# Build frontend + bundle Node ESM server
 npm run build
-NODE_ENV=production npm start
+npm run build:server
+NODE_ENV=production npm run start:prod
 ```
 
-## What you need to put in `.env`
+For full Cloud Run containerization (`Dockerfile`), Secret Manager setup, configurable `GEMINI_MODEL`, optional `NEXORA_API_TOKEN` bearer auth, CORS allowlisting, and API endpoints, see [docs/CLOUD_RUN_DEPLOYMENT.md](./docs/CLOUD_RUN_DEPLOYMENT.md).
+
+## Key Environment Variables (`.env.example`)
 
 | Variable | Required? | Purpose |
 |----------|-----------|---------|
-| `GEMINI_API_KEY` | **Yes** (for AI) | Google Gemini API key |
-| `APP_ACCESS_CODE` | Recommended on first run | Your unlock / access code |
-| `XAI_API_KEY` | Optional | xAI Grok models |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Optional | GitHub OAuth |
-| `PORT` | Optional | Default `3000` |
-| `DB_PATH` | Optional | Default `./data/jarvis_studio.db` |
-
-Never commit the real `.env` file (it is already in `.gitignore`).
+| `GEMINI_API_KEY` | **Yes** (server AI) | Google Gemini API key (server-only) |
+| `GEMINI_MODEL` | Optional | Primary Gemini model (default `gemini-4-hydrogen`) |
+| `GEMINI_FALLBACK_MODEL` | Optional | Fallback Gemini model (default `gemini-3.1-flash-lite`) |
+| `GEMINI_TIMEOUT_MS` | Optional | Gemini request timeout in ms (default `60000`) |
+| `NEXORA_API_TOKEN` | Optional | Enables Bearer token auth for `/api/*` (recommended on Cloud Run) |
+| `ENCRYPTION_SECRET` | Optional | Enables AES-256-GCM encryption for tokens/keys stored in SQLite |
+| `APP_URL` / `CORS_ORIGINS` | Optional | Public URL & CORS allowlist |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Optional | GitHub OAuth integration |
+| `DB_PATH` | Optional | SQLite file path (default `./data/jarvis_studio.db`) |
+| `PORT` | Optional | HTTP port (default `3000`, Cloud Run injects `8080`) |
 
 ## Scripts
 
 | Command | What it does |
 |---------|--------------|
-| `npm run dev` / `bun run dev` | Start full app (Express + Vite) |
-| `npm run build` | Production frontend build |
-| `npm start` | Run server (use after build or for prod) |
-| `npm run lint` | TypeScript check |
-| `npm run clean` | Remove `dist` |
-
-## Repair status (Dec 2025 / 2026)
-
-Already done:
-- vite ↔ esbuild dependency conflict fixed
-- TypeScript config fixed for server + client
-- Vite config fixed for ESM / Vite 8
-- `.env.example` and README made for “download → put keys → run”
-- Access gate, security redaction, Nexora + JARVIS assistants, support team flows kept intact
-
-This is a **web application** (not an Android APK).  
-Local data is stored in SQLite at `./data/jarvis_studio.db`.
-
-## If something fails after download
-
-1. Delete `node_modules` and lock files, then reinstall:
-   ```bash
-   rm -rf node_modules package-lock.json
-   npm install --legacy-peer-deps
-   ```
-2. Make sure `GEMINI_API_KEY` is present in `.env`.
-3. If unlock code is unknown, set `APP_ACCESS_CODE=yourcode` in `.env`, delete the `data/` folder, and start again (this reseeds the access hash).
+| `npm run dev` | Start Express + Vite development server |
+| `npm run build` | Build production frontend (`dist/`) |
+| `npm run build:server` | Bundle Express server to `dist-server/server.mjs` |
+| `npm run start:prod` | Run bundled production server |
+| `npm run test:backend` | Run Node backend security & API test suite |
+| `npm run lint` | Run TypeScript type check (`tsc --noEmit`) |
+| `npm run clean` | Remove `dist/` and `dist-server/` |

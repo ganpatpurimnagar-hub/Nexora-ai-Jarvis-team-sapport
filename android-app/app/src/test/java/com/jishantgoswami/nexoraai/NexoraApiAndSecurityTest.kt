@@ -1,19 +1,31 @@
 package com.jishantgoswami.nexoraai
 
 import com.jishantgoswami.nexoraai.data.local.SecurityStore
+import com.jishantgoswami.nexoraai.data.model.AndroidAuditReport
 import com.jishantgoswami.nexoraai.data.model.AssistantsResponse
+import com.jishantgoswami.nexoraai.data.model.HealthResponse
 import com.jishantgoswami.nexoraai.data.model.StreamEvent
+import com.jishantgoswami.nexoraai.data.model.SupportTasksResponse
 import com.jishantgoswami.nexoraai.data.remote.NexoraApiClient
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class NexoraApiAndSecurityTest {
 
     @Test
     fun validateBackendUrl_acceptsHttpsAndRejectsInsecureOrLocalhost() {
         assertTrue(SecurityStore.validateBackendUrl("https://nexora.example.com/").isSuccess)
+        assertTrue(
+            SecurityStore.validateBackendUrl(
+                "https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app/"
+            ).isSuccess
+        )
         assertEquals(
             "https://nexora.example.com",
             SecurityStore.validateBackendUrl("https://nexora.example.com/").getOrThrow()
@@ -49,6 +61,30 @@ class NexoraApiAndSecurityTest {
         assertEquals(1, parsedAssistants.assistants.size)
         assertEquals("Nexora AI", parsedAssistants.assistants.first().name)
 
+        val parsedSupport = client.json.decodeFromString(
+            SupportTasksResponse.serializer(),
+            """{"tasks":[{"id":"t1","instruction":"Fix crash","commitShas":[{"path":"src/App.tsx","sha":"abc123"}]}],"patches":[]}"""
+        )
+        assertEquals(1, parsedSupport.tasks.size)
+        assertEquals("src/App.tsx", parsedSupport.tasks.first().commitShas.first().path)
+        assertEquals("abc123", parsedSupport.tasks.first().commitShas.first().sha)
+
+        val parsedAudit = client.json.decodeFromString(
+            AndroidAuditReport.serializer(),
+            """{"scannedFiles":4,"minSdk":"26","targetSdk":"35","compileSdk":"35","apkCiReady":true,"findings":[]}"""
+        )
+        assertEquals("26", parsedAudit.minSdk)
+        assertEquals("35", parsedAudit.targetSdk)
+        assertTrue(parsedAudit.apkCiReady)
+
+        val parsedHealth = client.json.decodeFromString(
+            HealthResponse.serializer(),
+            """{"ok":true,"status":"healthy","service":"nexora-ai-studio","cloudRun":true,"cloudRunService":"ais-dev-example","configuredModel":"gemini-4-hydrogen"}"""
+        )
+        assertTrue(parsedHealth.ok)
+        assertTrue(parsedHealth.cloudRun)
+        assertEquals("ais-dev-example", parsedHealth.cloudRunService)
+
         val userEvt = client.parseSseEvent(
             "user_message",
             """{"id":"m1","conversationId":"c1","senderType":"user","assistantName":"You","content":"Hello"}"""
@@ -79,5 +115,43 @@ class NexoraApiAndSecurityTest {
 
         val doneEvt = client.parseSseEvent("done", """{"ok":true}""")
         assertTrue(doneEvt is StreamEvent.Done)
+    }
+
+    @Test
+    fun buildRequest_attachesBearerTokenOnlyWhenProvided() {
+        val unauthClient = NexoraApiClient(baseUrlProvider = { "https://nexora.example.com" })
+        val req1 = unauthClient.buildRequest("/api/providers")
+        assertEquals(null, req1.header("Authorization"))
+
+        val authClient = NexoraApiClient(
+            baseUrlProvider = { "https://nexora.example.com" },
+            apiTokenProvider = { "secret-token-123" }
+        )
+        val req2 = authClient.buildRequest("/api/providers")
+        assertEquals("Bearer secret-token-123", req2.header("Authorization"))
+    }
+
+    @Test
+    fun checkHealth_reportsClearRedirectErrorWhenProxyRequiresAuth() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "https://accounts.google.com/ServiceLogin")
+        )
+        server.start()
+        try {
+            val client = NexoraApiClient(baseUrlProvider = { server.url("/").toString().trimEnd('/') })
+            var caught: IOException? = null
+            try {
+                client.checkHealth()
+            } catch (e: IOException) {
+                caught = e
+            }
+            assertTrue(caught != null)
+            assertTrue(caught!!.message!!.contains("HTTP 302"))
+        } finally {
+            server.shutdown()
+        }
     }
 }

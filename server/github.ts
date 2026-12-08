@@ -9,14 +9,27 @@ import {
   listProjectFiles,
   recordAuditEntry,
 } from './db.ts';
-import { isSensitiveFilePath, redactSecrets } from './security.ts';
+import {
+  encryptSecretValue,
+  isSensitiveFilePath,
+  isValidGitHubRepo,
+  redactSecrets,
+  sanitizeSafeRepoPath,
+} from './security.ts';
 
-function getAppBaseUrl(): string {
-  return (process.env.APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
+function getAppBaseUrl(req?: Request): string {
+  const configured = (process.env.APP_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const host = req?.get('host');
+  if (host) {
+    const proto = req?.protocol === 'https' ? 'https' : 'http';
+    return `${proto}://${host}`.replace(/\/+$/, '');
+  }
+  return 'http://localhost:3000';
 }
 
-function getRedirectUri(): string {
-  return `${getAppBaseUrl()}/auth/callback`;
+function getRedirectUri(req?: Request): string {
+  return `${getAppBaseUrl(req)}/auth/callback`;
 }
 
 function detectLanguage(filePath: string): string {
@@ -85,9 +98,9 @@ export function registerGitHubRoutes(app: Express): void {
   });
 
   // OAuth authorization URL with minimum required scopes (repo for selected repo read/write, read:user)
-  app.get('/api/github/auth/url', (_req: Request, res: Response) => {
+  app.get('/api/github/auth/url', (req: Request, res: Response) => {
     const clientId = process.env.GITHUB_CLIENT_ID;
-    const redirectUri = getRedirectUri();
+    const redirectUri = getRedirectUri(req);
     if (!clientId || !process.env.GITHUB_CLIENT_SECRET) {
       res.json({
         configured: false,
@@ -139,7 +152,7 @@ export function registerGitHubRoutes(app: Express): void {
           client_id: clientId,
           client_secret: clientSecret,
           code,
-          redirect_uri: getRedirectUri(),
+          redirect_uri: getRedirectUri(req),
         }),
       });
       const tokenData = (await tokenRes.json()) as {
@@ -167,16 +180,23 @@ export function registerGitHubRoutes(app: Express): void {
       `).run(
         userJson.login || null,
         userJson.avatar_url || null,
-        tokenData.access_token,
+        encryptSecretValue(tokenData.access_token),
         new Date().toISOString()
       );
+
+      let targetOrigin = '*';
+      try {
+        targetOrigin = new URL(getAppBaseUrl(req)).origin;
+      } catch {
+        targetOrigin = '*';
+      }
 
       res.send(`
         <html>
           <body style="background:#060911;color:#10F5A0;font-family:sans-serif;padding:24px;">
             <script>
               if (window.opener) {
-                window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', provider: 'github' }, '*');
+                window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', provider: 'github' }, ${JSON.stringify(targetOrigin)});
                 window.close();
               } else {
                 window.location.href = '/';
@@ -202,6 +222,10 @@ export function registerGitHubRoutes(app: Express): void {
     const token = String(req.body?.token || '').trim();
     const repo = String(req.body?.repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
     const branch = String(req.body?.branch || 'grok/team-studio').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Repository must be in valid owner/repo format.' });
+      return;
+    }
 
     if (!token) {
       db.prepare(`
@@ -231,7 +255,14 @@ export function registerGitHubRoutes(app: Express): void {
         UPDATE github_connections
         SET username = ?, avatar_url = ?, token = ?, selected_repo = ?, selected_branch = ?, auth_method = 'pat', updated_at = ?
         WHERE id = 'default'
-      `).run(userJson.login || null, userJson.avatar_url || null, token, repo, branch, new Date().toISOString());
+      `).run(
+        userJson.login || null,
+        userJson.avatar_url || null,
+        encryptSecretValue(token),
+        repo,
+        branch,
+        new Date().toISOString()
+      );
 
       res.json(getGitHubStatusSanitized());
     } catch (err) {
@@ -286,6 +317,10 @@ export function registerGitHubRoutes(app: Express): void {
   app.put('/api/github/config', (req: Request, res: Response) => {
     const current = getGitHubRow();
     const selectedRepo = String(req.body?.selectedRepo || current.selected_repo).trim();
+    if (!isValidGitHubRepo(selectedRepo)) {
+      res.status(400).json({ error: 'Repository must be in valid owner/repo format.' });
+      return;
+    }
     const selectedBranch = String(req.body?.selectedBranch || current.selected_branch).trim();
     let workingBranch = String(req.body?.workingBranch || current.working_branch || 'grok/team-studio').trim();
     const explicitMainOverride = Boolean(req.body?.explicitMainOverride);
@@ -347,7 +382,11 @@ export function registerGitHubRoutes(app: Express): void {
 
   app.get('/api/github/branches', async (req: Request, res: Response) => {
     const gh = getGitHubRow();
-    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro');
+    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'JARVIS-AI-Team-Studio',
@@ -373,9 +412,18 @@ export function registerGitHubRoutes(app: Express): void {
 
   app.get('/api/github/tree', async (req: Request, res: Response) => {
     const gh = getGitHubRow();
-    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro');
-    const branch = String(req.query.branch || gh.selected_branch || 'grok/team-studio');
-    const dir = String(req.query.path ?? gh.project_dir ?? 'team-studio/').replace(/^\/+/, '');
+    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
+    const branch = String(req.query.branch || gh.selected_branch || 'grok/team-studio').trim();
+    const rawDir = String(req.query.path ?? gh.project_dir ?? 'team-studio/').trim();
+    const dir = rawDir === '' || rawDir === '/' ? '' : sanitizeSafeRepoPath(rawDir) ?? '';
+    if (rawDir !== '' && rawDir !== '/' && !dir) {
+      res.status(400).json({ error: 'Invalid directory path.' });
+      return;
+    }
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'JARVIS-AI-Team-Studio',
@@ -401,9 +449,18 @@ export function registerGitHubRoutes(app: Express): void {
 
   app.post('/api/github/import', async (req: Request, res: Response) => {
     const gh = getGitHubRow();
-    const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro');
-    const branch = String(req.body?.branch || gh.selected_branch || 'grok/team-studio');
-    const baseDir = String(req.body?.dir ?? gh.project_dir ?? 'team-studio/').replace(/^\/+/, '');
+    const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
+    const branch = String(req.body?.branch || gh.selected_branch || 'grok/team-studio').trim();
+    const rawBaseDir = String(req.body?.dir ?? gh.project_dir ?? 'team-studio/').trim();
+    const baseDir = rawBaseDir === '' || rawBaseDir === '/' ? '' : sanitizeSafeRepoPath(rawBaseDir) ?? '';
+    if (rawBaseDir !== '' && rawBaseDir !== '/' && !baseDir) {
+      res.status(400).json({ error: 'Invalid base directory path.' });
+      return;
+    }
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'JARVIS-AI-Team-Studio',
@@ -438,8 +495,9 @@ export function registerGitHubRoutes(app: Express): void {
       const now = new Date().toISOString();
 
       for (const item of candidates) {
+        const encodedPath = item.path.split('/').map(encodeURIComponent).join('/');
         const fileRes = await fetch(
-          `https://api.github.com/repos/${repo}/contents/${item.path}?ref=${encodeURIComponent(branch)}`,
+          `https://api.github.com/repos/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
           { headers, signal: AbortSignal.timeout(10000) }
         );
         if (!fileRes.ok) continue;
@@ -482,10 +540,14 @@ export function registerGitHubRoutes(app: Express): void {
   app.post('/api/github/import-file', async (req: Request, res: Response) => {
     const gh = getGitHubRow();
     const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
     const branch = String(req.body?.branch || gh.selected_branch || 'grok/team-studio').trim();
-    const filePath = String(req.body?.path || '').trim().replace(/^\/+/, '');
+    const filePath = sanitizeSafeRepoPath(String(req.body?.path || ''));
     if (!filePath) {
-      res.status(400).json({ error: 'File path is required.' });
+      res.status(400).json({ error: 'A valid repository file path is required.' });
       return;
     }
     if (isSensitiveFilePath(filePath)) {
@@ -500,8 +562,9 @@ export function registerGitHubRoutes(app: Express): void {
     if (gh.token) headers.Authorization = `Bearer ${gh.token}`;
 
     try {
+      const encodedFilePath = filePath.split('/').map(encodeURIComponent).join('/');
       const fileRes = await fetch(
-        `https://api.github.com/repos/${repo}/contents/${filePath}?ref=${encodeURIComponent(branch)}`,
+        `https://api.github.com/repos/${repo}/contents/${encodedFilePath}?ref=${encodeURIComponent(branch)}`,
         { headers, signal: AbortSignal.timeout(12000) }
       );
       if (!fileRes.ok) {
@@ -551,7 +614,7 @@ export function registerGitHubRoutes(app: Express): void {
 
       const files = listProjectFiles();
       const importedFile = files.find((f) => f.path === targetPath) || null;
-      res.json({ file: importedFile, files });
+      res.json({ file: importedFile, files, patches: listPendingPatches() });
     } catch (err) {
       res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Failed to import GitHub file') });
     }
@@ -568,6 +631,10 @@ export function registerGitHubRoutes(app: Express): void {
     }
 
     const repo = gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro';
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
     const baseBranch = gh.selected_branch || 'grok/team-studio';
     const explicitApproveMain = Boolean(req.body?.explicitApproveMain);
     let workingBranch = String(req.body?.workingBranch || gh.working_branch || 'grok/team-studio').trim();
@@ -631,8 +698,9 @@ export function registerGitHubRoutes(app: Express): void {
       for (const patch of approvedPatches) {
         if (isSensitiveFilePath(patch.filePath)) continue;
 
+        const encodedPatchPath = patch.filePath.split('/').map(encodeURIComponent).join('/');
         const existingRes = await fetch(
-          `https://api.github.com/repos/${repo}/contents/${patch.filePath}?ref=${encodeURIComponent(workingBranch)}`,
+          `https://api.github.com/repos/${repo}/contents/${encodedPatchPath}?ref=${encodeURIComponent(workingBranch)}`,
           { headers }
         );
         let fileSha: string | undefined;
@@ -641,7 +709,7 @@ export function registerGitHubRoutes(app: Express): void {
           fileSha = existingData.sha;
         }
 
-        const putRes = await fetch(`https://api.github.com/repos/${repo}/contents/${patch.filePath}`, {
+        const putRes = await fetch(`https://api.github.com/repos/${repo}/contents/${encodedPatchPath}`, {
           method: 'PUT',
           headers,
           body: JSON.stringify({
@@ -722,8 +790,12 @@ export function registerGitHubRoutes(app: Express): void {
   // Detect build system, workflows, real GitHub Actions runs & verified APK artifacts on selected branch
   app.get('/api/github/builds', async (req: Request, res: Response) => {
     const gh = getGitHubRow();
-    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro');
-    const branch = String(req.query.branch || gh.working_branch || gh.selected_branch || 'grok/team-studio');
+    const repo = String(req.query.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
+    const branch = String(req.query.branch || gh.working_branch || gh.selected_branch || 'grok/team-studio').trim();
 
     const localFiles = listProjectFiles();
     const detectedBuildSystem: string[] = [];
@@ -891,9 +963,13 @@ export function registerGitHubRoutes(app: Express): void {
       return;
     }
 
-    const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro');
-    const branch = String(req.body?.branch || gh.working_branch || 'grok/team-studio');
-    const workflowId = String(req.body?.workflowId || '');
+    const repo = String(req.body?.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+    if (!isValidGitHubRepo(repo)) {
+      res.status(400).json({ error: 'Invalid GitHub repository format.' });
+      return;
+    }
+    const branch = String(req.body?.branch || gh.working_branch || 'grok/team-studio').trim();
+    const workflowId = String(req.body?.workflowId || '').trim();
     if (!workflowId) {
       res.status(400).json({ error: 'workflowId is required.' });
       return;

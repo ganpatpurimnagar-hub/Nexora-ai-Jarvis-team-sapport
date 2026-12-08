@@ -8,7 +8,7 @@ import {
   listProjectFiles,
   recordAuditEntry,
 } from './db.ts';
-import { isSensitiveFilePath, redactSecrets, runStaticSafetyScan } from './security.ts';
+import { isSensitiveFilePath, isValidGitHubRepo, redactSecrets, runStaticSafetyScan, sanitizeSafeRepoPath } from './security.ts';
 import type {
   AndroidAuditFinding,
   AndroidAuditReport,
@@ -682,6 +682,9 @@ export async function executeStudioTool(
       if (args.include_github) {
         const gh = getGitHubRow();
         const repo = gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro';
+        if (!isValidGitHubRepo(repo)) {
+          throw new Error('Invalid GitHub repository format.');
+        }
         const branch = String(args.branch || gh.selected_branch || 'grok/team-studio');
         const headers: Record<string, string> = {
           Accept: 'application/vnd.github+json',
@@ -887,11 +890,11 @@ export async function executeStudioTool(
     }
 
     if (toolName === 'propose_file_change') {
-      const filePath = String(args.file_path || '').trim().replace(/^\/+/, '');
+      const filePath = sanitizeSafeRepoPath(String(args.file_path || ''));
       const proposedContent = redactSecrets(String(args.proposed_content || ''));
       const summary = redactSecrets(String(args.summary || 'Proposed update'));
       if (!filePath || !proposedContent) {
-        throw new Error('file_path and proposed_content are required.');
+        throw new Error('Valid safe file_path and proposed_content are required.');
       }
       if (isSensitiveFilePath(filePath)) {
         throw new Error('Proposing changes to sensitive secret or keystore files is blocked.');
@@ -1005,8 +1008,15 @@ export async function executeStudioTool(
     if (toolName === 'github_inspect_repo') {
       const gh = getGitHubRow();
       const repo = gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro';
+      if (!isValidGitHubRepo(repo)) {
+        throw new Error('Invalid GitHub repository format.');
+      }
       const branch = String(args.branch || gh.selected_branch || 'grok/team-studio');
-      const reqPath = String(args.path ?? gh.project_dir ?? 'team-studio/').replace(/^\/+/, '');
+      const rawPath = String(args.path ?? gh.project_dir ?? 'team-studio/').trim();
+      const reqPath = rawPath === '' || rawPath === '/' ? '' : sanitizeSafeRepoPath(rawPath) ?? '';
+      if (rawPath !== '' && rawPath !== '/' && !reqPath) {
+        throw new Error('Invalid repository path.');
+      }
       if (isSensitiveFilePath(reqPath)) {
         throw new Error('Blocked access to sensitive credential file.');
       }
@@ -1081,11 +1091,29 @@ export async function executeStudioTool(
 
     if (toolName === 'read_website') {
       const rawUrl = String(args.url || '').trim();
-      const validated = await validatePublicHttpUrl(rawUrl);
-      const response = await fetch(validated.toString(), {
-        signal: AbortSignal.timeout(12000),
-        headers: { 'User-Agent': 'JARVIS-AI-Team-Studio/1.0' },
-      });
+      let currentUrl = await validatePublicHttpUrl(rawUrl);
+      let response: Response | null = null;
+      for (let hop = 0; hop <= 3; hop++) {
+        const candidate = await fetch(currentUrl.toString(), {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(12000),
+          headers: { 'User-Agent': 'JARVIS-AI-Team-Studio/1.0' },
+        });
+        if (candidate.status >= 300 && candidate.status < 400) {
+          const location = candidate.headers.get('location');
+          if (!location || hop === 3) {
+            throw new Error('Blocked unsafe or excessive HTTP redirects.');
+          }
+          const resolvedRedirect = new URL(location, currentUrl).toString();
+          currentUrl = await validatePublicHttpUrl(resolvedRedirect);
+          continue;
+        }
+        response = candidate;
+        break;
+      }
+      if (!response) {
+        throw new Error('Failed to fetch website.');
+      }
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} ${response.statusText}`);
       }
@@ -1101,13 +1129,13 @@ export async function executeStudioTool(
       );
 
       return {
-        output: { url: validated.toString(), excerpt: textOnly },
+        output: { url: currentUrl.toString(), excerpt: textOnly },
         record: {
           tool: toolName,
-          input: validated.toString(),
+          input: currentUrl.toString(),
           success: true,
-          summary: `Fetched ${validated.hostname} (${textOnly.length} chars).`,
-          sources: [{ title: validated.hostname, uri: validated.toString() }],
+          summary: `Fetched ${currentUrl.hostname} (${textOnly.length} chars).`,
+          sources: [{ title: currentUrl.hostname, uri: currentUrl.toString() }],
           timestamp,
         },
       };
@@ -1151,6 +1179,9 @@ export async function executeStudioTool(
     if (toolName === 'check_github_builds') {
       const gh = getGitHubRow();
       const repo = gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro';
+      if (!isValidGitHubRepo(repo)) {
+        throw new Error('Invalid GitHub repository format.');
+      }
       const branch = String(args.branch || gh.working_branch || 'grok/team-studio');
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',

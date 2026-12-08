@@ -14,8 +14,10 @@ import { formatProviderError, generateAssistantTurn } from './providers.ts';
 import {
   isSecuritySensitiveTarget,
   isSensitiveFilePath,
+  isValidGitHubRepo,
   redactSecrets,
   runStaticSafetyScan,
+  sanitizeSafeRepoPath,
   wrapUntrustedRepoContext,
 } from './security.ts';
 import type {
@@ -133,6 +135,9 @@ async function inspectRepositoryFiles(
   }
 
   try {
+    if (!isValidGitHubRepo(repo)) {
+      throw new Error(`Invalid repository identifier: ${repo}`);
+    }
     const treeRes = await fetch(
       `https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
       { headers, signal: AbortSignal.timeout(12000) }
@@ -177,8 +182,9 @@ async function inspectRepositoryFiles(
         .slice(0, 8);
 
       for (const { item } of scored) {
+        const encodedItemPath = item.path.split('/').map(encodeURIComponent).join('/');
         const fRes = await fetch(
-          `https://api.github.com/repos/${repo}/contents/${item.path}?ref=${encodeURIComponent(branch)}`,
+          `https://api.github.com/repos/${repo}/contents/${encodedItemPath}?ref=${encodeURIComponent(branch)}`,
           { headers, signal: AbortSignal.timeout(10000) }
         );
         if (!fRes.ok) continue;
@@ -226,6 +232,9 @@ export async function startSupportCodingTask(params: {
 
   const gh = getGitHubRow();
   const repo = String(params.repo || gh.selected_repo || 'ganpatpurimnagar-hub/Jarvis-pro').trim();
+  if (!isValidGitHubRepo(repo)) {
+    throw new Error('Repository must be in valid owner/repo format.');
+  }
   const baseBranch = String(params.baseBranch || gh.selected_branch || 'grok/team-studio').trim();
   let featureBranch = String(
     params.featureBranch || gh.working_branch || `jarvis-support/${slugifyBranchSuffix(instruction)}`
@@ -345,7 +354,7 @@ export async function startSupportCodingTask(params: {
 
     const intendedFiles: SupportProposedFile[] = (parsed?.intendedFiles || [])
       .map((f) => {
-        const cleanPath = String(f.path || '').trim().replace(/^\/+/, '');
+        const cleanPath = sanitizeSafeRepoPath(String(f.path || ''));
         if (!cleanPath || isSensitiveFilePath(cleanPath)) return null;
         return {
           path: cleanPath,
@@ -490,7 +499,7 @@ export async function approvePlanAndGenerateEdits(
     const now = new Date().toISOString();
 
     for (const edit of parsed.edits) {
-      const filePath = String(edit.path || '').trim().replace(/^\/+/, '');
+      const filePath = sanitizeSafeRepoPath(String(edit.path || ''));
       const proposedContent = redactSecrets(String(edit.proposedContent || ''));
       const summary = redactSecrets(String(edit.summary || 'Support Team proposed change'));
       if (!filePath || !proposedContent) continue;
@@ -606,6 +615,9 @@ export async function commitSupportTaskToGitHub(params: {
   if (task.featureBranch === 'main' || task.featureBranch === 'master') {
     throw new Error('Direct commits to main/master are blocked. Use a separate feature branch.');
   }
+  if (!isValidGitHubRepo(task.repo)) {
+    throw new Error(`Invalid repository format: ${task.repo}`);
+  }
 
   const gh = getGitHubRow();
   if (!gh.token) {
@@ -668,8 +680,9 @@ export async function commitSupportTaskToGitHub(params: {
     for (const p of patches) {
       if (isSensitiveFilePath(p.filePath)) continue;
 
+      const encodedSupportPath = p.filePath.split('/').map(encodeURIComponent).join('/');
       const existingRes = await fetch(
-        `https://api.github.com/repos/${task.repo}/contents/${p.filePath}?ref=${encodeURIComponent(task.featureBranch)}`,
+        `https://api.github.com/repos/${task.repo}/contents/${encodedSupportPath}?ref=${encodeURIComponent(task.featureBranch)}`,
         { headers }
       );
       let fileSha: string | undefined;
@@ -678,7 +691,7 @@ export async function commitSupportTaskToGitHub(params: {
         fileSha = existingJson.sha;
       }
 
-      const putRes = await fetch(`https://api.github.com/repos/${task.repo}/contents/${p.filePath}`, {
+      const putRes = await fetch(`https://api.github.com/repos/${task.repo}/contents/${encodedSupportPath}`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({

@@ -20,6 +20,14 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        val cloudRunUrl = (project.findProperty("NEXORA_CLOUD_RUN_URL") as? String)
+            ?.trim()
+            ?.trimEnd('/')
+            ?.replace("\"", "")
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: "https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app"
+        buildConfigField("String", "DEFAULT_CLOUD_RUN_URL", "\"$cloudRunUrl\"")
     }
 
     buildTypes {

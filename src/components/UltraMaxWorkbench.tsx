@@ -36,7 +36,7 @@ interface ProjectCodeWorkbenchProps {
 }
 
 export function ProjectCodeWorkbench({
-  files,
+  files: rawFiles,
   repoInput,
   branchInput,
   onRefreshAll,
@@ -44,6 +44,7 @@ export function ProjectCodeWorkbench({
   onNotify,
   onError,
 }: ProjectCodeWorkbenchProps) {
+  const files = Array.isArray(rawFiles) ? rawFiles : [];
   // Live GitHub Tree Browser
   const [treePath, setTreePath] = useState('');
   const [treeEntries, setTreeEntries] = useState<
@@ -84,8 +85,8 @@ export function ProjectCodeWorkbench({
         branchInput.trim() || 'grok/team-studio',
         targetPath
       );
-      setTreePath(res.path);
-      setTreeEntries(res.entries);
+      setTreePath(res?.path || '');
+      setTreeEntries(Array.isArray(res?.entries) ? res.entries : []);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'GitHub tree browse failed.');
     } finally {
@@ -116,7 +117,8 @@ export function ProjectCodeWorkbench({
     try {
       const report = await studioApi.runAndroidAudit();
       setAndroidAudit(report);
-      onNotify(`Android APK audit finished: ${report.findings.length} finding(s).`);
+      const findingsCount = Array.isArray(report?.findings) ? report.findings.length : 0;
+      onNotify(`Android APK audit finished: ${findingsCount} finding(s).`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Android audit failed.');
     } finally {
@@ -325,7 +327,7 @@ export function ProjectCodeWorkbench({
               </span>
             </div>
 
-            {androidAudit.permissions.length > 0 && (
+            {Array.isArray(androidAudit.permissions) && androidAudit.permissions.length > 0 && (
               <div className="text-[10px] text-slate-400">
                 Permissions: <span className="font-mono">{androidAudit.permissions.join(', ')}</span>
               </div>
@@ -335,7 +337,7 @@ export function ProjectCodeWorkbench({
               <div className="text-[11px] text-amber-200">{androidAudit.note}</div>
             )}
 
-            {androidAudit.findings.length === 0 ? (
+            {!Array.isArray(androidAudit.findings) || androidAudit.findings.length === 0 ? (
               <div className="flex items-center gap-2 rounded-xl border border-[#10F5A0]/35 bg-[#0B111E] p-2.5 text-[11px] text-[#10F5A0]">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 No manifest, Gradle, or Kotlin blockers detected in synced project files.

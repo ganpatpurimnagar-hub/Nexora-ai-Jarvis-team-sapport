@@ -60,7 +60,11 @@ data class NexoraUiState(
     val workbenchSection: WorkbenchSection = WorkbenchSection.GITHUB_CODE,
     val isOnline: Boolean = true,
     val backendUrl: String = "",
+    val defaultCloudRunUrl: String = "",
+    val apiTokenConfigured: Boolean = false,
+    val encryptedStorageActive: Boolean = false,
     val serverHealthy: Boolean = false,
+    val healthInfo: HealthResponse? = null,
     val lastSyncedAt: String? = null,
     val offlineBypassSetup: Boolean = false,
     val pinEnabled: Boolean = false,
@@ -136,6 +140,9 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         NexoraUiState(
             backendUrl = store.getBackendUrl(),
+            defaultCloudRunUrl = store.getDefaultCloudRunUrl(),
+            apiTokenConfigured = store.getApiToken().isNotBlank(),
+            encryptedStorageActive = store.isEncryptedStorageActive(),
             pinEnabled = store.isLocalPinEnabled(),
             pinLocked = store.isLocalPinEnabled(),
             autoSpeak = store.isAutoSpeakEnabled(),
@@ -263,30 +270,38 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Security / PIN / Backend Configuration
-    fun saveBackendUrl(rawUrl: String, testFirst: Boolean = true) {
+    fun saveBackendUrl(rawUrl: String, testFirst: Boolean = true, apiToken: String? = null) {
         val valid = SecurityStore.validateBackendUrl(rawUrl)
         if (valid.isFailure) {
             _uiState.update { it.copy(errorBanner = valid.exceptionOrNull()?.message) }
             return
         }
         val cleanUrl = valid.getOrThrow()
+        if (apiToken != null) {
+            store.setApiToken(apiToken)
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "Testing HTTPS backend...", errorBanner = null) }
             try {
-                if (testFirst) {
-                    val health = api.checkHealth(overrideBaseUrl = cleanUrl)
-                    if (!health.ok) {
+                val health = if (testFirst) {
+                    val h = api.checkHealth(overrideBaseUrl = cleanUrl)
+                    if (!h.ok) {
                         _uiState.update {
                             it.copy(busyAction = null, errorBanner = "Server responded without healthy status.")
                         }
                         return@launch
                     }
+                    h
+                } else {
+                    null
                 }
                 store.setBackendUrl(cleanUrl)
                 _uiState.update {
                     it.copy(
                         backendUrl = cleanUrl,
+                        apiTokenConfigured = store.getApiToken().isNotBlank(),
                         serverHealthy = true,
+                        healthInfo = health ?: it.healthInfo,
                         offlineBypassSetup = false,
                         busyAction = null,
                         statusBanner = "Connected to Nexora HTTPS backend."
@@ -304,6 +319,34 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+        }
+    }
+
+    fun resetBackendToDefaultCloudRun() {
+        store.resetBackendUrlToDefault()
+        val defaultUrl = store.getDefaultCloudRunUrl()
+        _uiState.update {
+            it.copy(
+                backendUrl = defaultUrl,
+                offlineBypassSetup = false,
+                statusBanner = "Switched to default Google Cloud Run server."
+            )
+        }
+        if (defaultUrl.isNotBlank() && _uiState.value.isOnline) {
+            refreshAll()
+        }
+    }
+
+    fun saveApiToken(token: String) {
+        store.setApiToken(token)
+        _uiState.update {
+            it.copy(
+                apiTokenConfigured = store.getApiToken().isNotBlank(),
+                statusBanner = if (token.isBlank()) "Backend API token cleared." else "Backend API token saved."
+            )
+        }
+        if (_uiState.value.backendUrl.isNotBlank() && _uiState.value.isOnline) {
+            refreshAll()
         }
     }
 
@@ -433,6 +476,7 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isLoading = false,
                         serverHealthy = health.ok,
+                        healthInfo = health,
                         lastSyncedAt = db.getLastSyncedAt(),
                         providers = providers,
                         assistants = assistants,

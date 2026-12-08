@@ -28,6 +28,7 @@ fun SettingsScreen(
     onOpenUrl: (String) -> Unit
 ) {
     var serverUrlInput by remember(state.backendUrl) { mutableStateOf(state.backendUrl) }
+    var apiTokenInput by remember { mutableStateOf("") }
     var searchMode by remember { mutableStateOf("wikipedia") }
     var searchLang by remember { mutableStateOf("en") }
     var searchQuery by remember { mutableStateOf("") }
@@ -61,20 +62,57 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        "Enter the public HTTPS URL where your Nexora Node/Express server runs. Cleartext HTTP and localhost are blocked; Gemini & GitHub OAuth secrets stay strictly on your server.",
+                        "Direct Google Cloud Run HTTPS connection. Cleartext HTTP and localhost are blocked; Gemini & GitHub OAuth secrets stay strictly on the server.",
                         color = NexoraColors.TextMuted,
                         fontSize = 12.sp
                     )
+                    state.healthInfo?.let { info ->
+                        Text(
+                            "Service: ${info.cloudRunService ?: info.service} • Model: ${info.configuredModel} • DB: ${info.database}",
+                            color = NexoraColors.Neon,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                    }
                     OutlinedTextField(
                         value = serverUrlInput,
                         onValueChange = { serverUrlInput = it },
-                        label = { Text("https://your-nexora-backend.example.com") },
+                        label = { Text("https://your-nexora-backend.run.app") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = apiTokenInput,
+                        onValueChange = { apiTokenInput = it },
+                        label = {
+                            Text(
+                                if (state.apiTokenConfigured) {
+                                    "Backend API Token (Configured — leave blank to keep)"
+                                } else {
+                                    "Backend API Token (Optional)"
+                                }
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        if (state.encryptedStorageActive) {
+                            "Keystore AES-256 encrypted credential storage active."
+                        } else {
+                            "Encrypted Keystore unavailable on this device: API token stays in memory for this session only."
+                        },
+                        color = NexoraColors.TextMuted,
+                        fontSize = 11.sp
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { viewModel.saveBackendUrl(serverUrlInput, testFirst = true) },
+                            onClick = {
+                                val nextToken = if (apiTokenInput.isNotBlank()) apiTokenInput else null
+                                viewModel.saveBackendUrl(serverUrlInput, testFirst = true, apiToken = nextToken)
+                                apiTokenInput = ""
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = NexoraColors.Neon, contentColor = NexoraColors.Canvas)
                         ) {
                             Text("Test & Save URL", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -86,6 +124,18 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Sync All", fontSize = 12.sp)
+                        }
+                        if (state.defaultCloudRunUrl.isNotBlank() &&
+                            serverUrlInput.trim().trimEnd('/') != state.defaultCloudRunUrl
+                        ) {
+                            TextButton(onClick = { viewModel.resetBackendToDefaultCloudRun() }) {
+                                Text("Default Cloud", color = NexoraColors.JarvisBlue, fontSize = 12.sp)
+                            }
+                        }
+                        if (state.apiTokenConfigured) {
+                            TextButton(onClick = { viewModel.saveApiToken("") }) {
+                                Text("Clear Token", color = NexoraColors.Danger, fontSize = 12.sp)
+                            }
                         }
                     }
                     if (!state.lastSyncedAt.isNullOrBlank()) {

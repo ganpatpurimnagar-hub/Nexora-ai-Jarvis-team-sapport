@@ -104,9 +104,12 @@ class MainActivity : ComponentActivity() {
                     )
 
                     state.backendUrl.isBlank() && !state.offlineBypassSetup -> FirstRunSetupScreen(
+                        defaultUrl = state.defaultCloudRunUrl,
                         busyAction = state.busyAction,
                         errorMessage = state.errorBanner,
-                        onConnect = { url -> viewModel.saveBackendUrl(url, testFirst = true) },
+                        onConnect = { url, token ->
+                            viewModel.saveBackendUrl(url, testFirst = true, apiToken = token.ifBlank { null })
+                        },
                         onContinueOffline = { viewModel.continueOfflineMode() }
                     )
 
@@ -360,12 +363,14 @@ private fun MainStudioScaffold(
 
 @Composable
 private fun FirstRunSetupScreen(
+    defaultUrl: String,
     busyAction: String?,
     errorMessage: String?,
-    onConnect: (String) -> Unit,
+    onConnect: (String, String) -> Unit,
     onContinueOffline: () -> Unit
 ) {
-    var urlInput by remember { mutableStateOf("") }
+    var urlInput by remember(defaultUrl) { mutableStateOf(defaultUrl) }
+    var apiTokenInput by remember { mutableStateOf("") }
 
     Surface(
         color = NexoraColors.Canvas,
@@ -402,6 +407,14 @@ private fun FirstRunSetupScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = apiTokenInput,
+                        onValueChange = { apiTokenInput = it },
+                        label = { Text("Backend API Token (Optional)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     if (!errorMessage.isNullOrBlank()) {
                         Text(errorMessage, color = NexoraColors.Danger, fontSize = 12.sp)
                     }
@@ -409,7 +422,7 @@ private fun FirstRunSetupScreen(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     Button(
-                        onClick = { onConnect(urlInput) },
+                        onClick = { onConnect(urlInput, apiTokenInput) },
                         enabled = urlInput.isNotBlank() && busyAction == null,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = NexoraColors.Neon,

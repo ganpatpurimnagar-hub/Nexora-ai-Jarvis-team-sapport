@@ -14,7 +14,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { studioApi } from '../services/api';
+import { studioApi, toSafeExternalUrl } from '../services/api';
 import type {
   GitHubStatus,
   PendingPatch,
@@ -74,10 +74,12 @@ export function CodingAgentPanel({
     setLoading(true);
     try {
       const res = await studioApi.getSupportTasks();
-      setTasks(res.tasks);
-      setTaskPatches(res.patches);
+      const nextTasks = Array.isArray(res?.tasks) ? res.tasks : [];
+      const nextPatches = Array.isArray(res?.patches) ? res.patches : [];
+      setTasks(nextTasks);
+      setTaskPatches(nextPatches);
       setSelectedTaskId((prev) =>
-        prev && res.tasks.some((t) => t.id === prev) ? prev : res.tasks[0]?.id || null
+        prev && nextTasks.some((t) => t.id === prev) ? prev : nextTasks[0]?.id || null
       );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed to load coding tasks.');
@@ -101,8 +103,9 @@ export function CodingAgentPanel({
   }, [workingBranchInput]);
 
   const activeTask = tasks.find((t) => t.id === selectedTaskId) || tasks[0] || null;
+  const activeTaskPatchIds = Array.isArray(activeTask?.patchIds) ? activeTask.patchIds : [];
   const activeTaskPatches = activeTask
-    ? taskPatches.filter((p) => activeTask.patchIds.includes(p.id))
+    ? taskPatches.filter((p) => activeTaskPatchIds.includes(p.id))
     : [];
   const approvedUncommittedCount = activeTaskPatches.filter(
     (p) => p.status === 'approved' && !p.commitSha
@@ -126,8 +129,9 @@ export function CodingAgentPanel({
         baseBranch: branchInput.trim() || 'grok/team-studio',
         featureBranch: trimmedBranch || 'grok/team-studio',
       });
-      setTasks(res.tasks);
-      setSelectedTaskId(res.task.id);
+      const nextTasks = Array.isArray(res?.tasks) ? res.tasks : [];
+      setTasks(nextTasks);
+      if (res?.task?.id) setSelectedTaskId(res.task.id);
       setInstruction('');
       setSecurityAck(false);
       setCommitApproveAck(false);
@@ -560,9 +564,9 @@ export function CodingAgentPanel({
             </div>
           )}
 
-          {activeTask.prUrl && (
+          {toSafeExternalUrl(activeTask.prUrl) && (
             <a
-              href={activeTask.prUrl}
+              href={toSafeExternalUrl(activeTask.prUrl) || '#'}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 font-semibold text-[#10F5A0] underline"

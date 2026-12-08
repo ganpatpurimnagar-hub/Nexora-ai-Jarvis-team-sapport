@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { decryptSecretValue } from './security.ts';
 import type {
   Assistant,
   AuditEntry,
@@ -22,6 +23,20 @@ import type {
   Team,
   ToolPermission,
 } from '../src/types/studio.ts';
+
+function resolveServerGeminiModel(): string {
+  const configured = (process.env.GEMINI_MODEL || '').trim();
+  const deprecated = new Set([
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+    'gemini-pro',
+    'gemini-2.0-flash',
+    'gemini-2.0-pro',
+    'gemini-2.0-flash-thinking',
+  ]);
+  if (configured && !deprecated.has(configured)) return configured;
+  return 'gemini-4-hydrogen';
+}
 
 export const NEXORA_CORE_IDENTITY_PROMPT = [
   'You are Nexora AI, the female AI assistant created for Jishant Goswami. You are the unified intelligence powering JARVIS AI Ultra Pro Max.',
@@ -350,6 +365,7 @@ export function initDatabase(): void {
     `).run(initialHash, now);
   }
 
+  const serverGeminiModel = resolveServerGeminiModel();
   const defaultProviders: Array<{
     id: string;
     name: string;
@@ -363,7 +379,7 @@ export function initDatabase(): void {
       name: 'Google Gemini (Official API)',
       type: 'gemini',
       endpoint: 'https://generativelanguage.googleapis.com',
-      model: 'gemini-4-hydrogen',
+      model: serverGeminiModel,
       status: process.env.GEMINI_API_KEY ? 'connected' : 'untested',
     },
   ];
@@ -466,10 +482,11 @@ export function initDatabase(): void {
           communication_style, language_preference, role, project_context,
           memory_enabled, memory_summary, tool_permissions, can_collaborate,
           avatar_color, created_at, updated_at
-        ) VALUES (?, ?, 'gemini', 'gemini-official', 'gemini-4-hydrogen', 'HIGH', ?, ?, ?, 'auto', ?, ?, 1, '', ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, 'gemini', 'gemini-official', ?, 'HIGH', ?, ?, ?, 'auto', ?, ?, 1, '', ?, 1, ?, ?, ?)
       `).run(
         a.id,
         a.name,
+        serverGeminiModel,
         a.systemPrompt,
         a.personality,
         a.communicationStyle,
@@ -479,6 +496,12 @@ export function initDatabase(): void {
         a.avatarColor,
         now,
         now
+      );
+    } else if (process.env.GEMINI_MODEL) {
+      db.prepare("UPDATE assistants SET model = ?, updated_at = ? WHERE id = ? AND provider = 'gemini'").run(
+        serverGeminiModel,
+        now,
+        a.id
       );
     }
   };
@@ -654,7 +677,10 @@ export function resolveProviderApiKey(providerIdOrType: string): {
   }
 
   if (row.api_key) {
-    return { apiKey: row.api_key, source: 'saved', row };
+    const decrypted = decryptSecretValue(row.api_key);
+    if (decrypted) {
+      return { apiKey: decrypted, source: 'saved', row };
+    }
   }
 
   const envMap: Partial<Record<ProviderType, string | undefined>> = {
@@ -972,7 +998,7 @@ export function getGitHubRow(): {
   auth_method: 'oauth' | 'pat' | 'public' | 'none';
   updated_at: string;
 } {
-  return db.prepare('SELECT * FROM github_connections WHERE id = ?').get('default') as {
+  const row = db.prepare('SELECT * FROM github_connections WHERE id = ?').get('default') as {
     id: string;
     username: string | null;
     avatar_url: string | null;
@@ -983,6 +1009,10 @@ export function getGitHubRow(): {
     project_dir: string;
     auth_method: 'oauth' | 'pat' | 'public' | 'none';
     updated_at: string;
+  };
+  return {
+    ...row,
+    token: decryptSecretValue(row.token),
   };
 }
 
@@ -1116,10 +1146,12 @@ export function deleteSupportTask(id: string): void {
   db.prepare('DELETE FROM support_tasks WHERE id = ?').run(id);
 }
 
-const ACCESS_CODE_SALT = 'nexora-gate-v1';
+const LEGACY_ACCESS_CODE_SALT = 'nexora-gate-v1';
 
 export function hashAccessCode(rawCode: string): string {
-  return crypto.createHash('sha256').update(`${ACCESS_CODE_SALT}:${rawCode}`).digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(rawCode || ''), salt, 32).toString('hex');
+  return `scrypt$${salt}$${derived}`;
 }
 
 export function verifyAccessCode(rawInput: string): boolean {
@@ -1128,13 +1160,31 @@ export function verifyAccessCode(rawInput: string): boolean {
   const row = db
     .prepare("SELECT value FROM app_settings WHERE key = 'access_code_hash'")
     .get() as { value: string } | undefined;
-  const expectedHex =
+  const expected =
     row?.value || 'cf32ff65c8ef34a7a8779f25f9e2cdd4812e94e9abafa119c69ffc02f161fac4';
-  const candidateHex = hashAccessCode(cleaned);
+
+  if (expected.startsWith('scrypt$')) {
+    const parts = expected.split('$');
+    if (parts.length !== 3) return false;
+    try {
+      const candidateHex = crypto.scryptSync(cleaned, parts[1], 32).toString('hex');
+      return crypto.timingSafeEqual(
+        Buffer.from(candidateHex, 'hex'),
+        Buffer.from(parts[2], 'hex')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  const legacyCandidateHex = crypto
+    .createHash('sha256')
+    .update(`${LEGACY_ACCESS_CODE_SALT}:${cleaned}`)
+    .digest('hex');
   try {
     return crypto.timingSafeEqual(
-      Buffer.from(candidateHex, 'hex'),
-      Buffer.from(expectedHex, 'hex')
+      Buffer.from(legacyCandidateHex, 'hex'),
+      Buffer.from(expected, 'hex')
     );
   } catch {
     return false;

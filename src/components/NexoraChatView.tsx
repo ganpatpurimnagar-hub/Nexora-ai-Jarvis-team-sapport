@@ -40,7 +40,19 @@ import {
 import { CodingAgentPanel } from './CodingAgentPanel';
 import { MessageMarkdown } from './MessageMarkdown';
 import { MemoryVaultPanel, ProjectCodeWorkbench } from './UltraMaxWorkbench';
-import { saveOfflineSnapshot, studioApi, streamConversationTurn } from '../services/api';
+import {
+  clearApiToken,
+  getApiToken,
+  getBackendBaseUrl,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+  setApiToken,
+  setBackendBaseUrl,
+  studioApi,
+  streamConversationTurn,
+  toSafeExternalUrl,
+  type HealthStatus,
+} from '../services/api';
 import type {
   Assistant,
   AuditEntry,
@@ -90,10 +102,10 @@ interface DiffLine {
 type ActiveSheet = 'none' | 'settings' | 'history';
 type SettingsTab = 'tools' | 'agent' | 'brain' | 'github' | 'security';
 
-const CALLBACK_DEV =
-  'https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app/auth/callback';
-const CALLBACK_PRE =
-  'https://ais-pre-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app/auth/callback';
+const LIVE_OAUTH_CALLBACK =
+  typeof window !== 'undefined'
+    ? `${window.location.origin}/auth/callback`
+    : 'https://your-nexora-server.example.com/auth/callback';
 
 const PREF_AUTO_SPEAK_KEY = 'nexora_pref_auto_speak_v1';
 const PREF_SPEECH_RATE_KEY = 'nexora_pref_speech_rate_v1';
@@ -204,17 +216,25 @@ function computeLineDiff(originalText: string, proposedText: string): DiffLine[]
 }
 
 export function NexoraChatView({
-  providers,
-  assistants,
-  teams,
-  conversations,
-  files,
-  patches,
-  memory,
+  providers: rawProviders,
+  assistants: rawAssistants,
+  teams: rawTeams,
+  conversations: rawConversations,
+  files: rawFiles,
+  patches: rawPatches,
+  memory: rawMemory,
   githubStatus,
   isOnline,
   onRefreshAll,
 }: NexoraChatViewProps) {
+  const providers = Array.isArray(rawProviders) ? rawProviders : [];
+  const assistants = Array.isArray(rawAssistants) ? rawAssistants : [];
+  const teams = Array.isArray(rawTeams) ? rawTeams : [];
+  const conversations = Array.isArray(rawConversations) ? rawConversations : [];
+  const files = Array.isArray(rawFiles) ? rawFiles : [];
+  const patches = Array.isArray(rawPatches) ? rawPatches : [];
+  const memory = Array.isArray(rawMemory) ? rawMemory : [];
+
   const nexoraAssistant =
     assistants.find((a) => a.id === 'nexora-ai') ||
     assistants.find((a) => a.name.toLowerCase().includes('nexora')) ||
@@ -232,7 +252,8 @@ export function NexoraChatView({
   const [activeConvId, setActiveConvId] = useState<string | null>(
     conversations[0]?.id || null
   );
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [rawMessages, setMessages] = useState<ChatMessage[]>([]);
+  const messages = Array.isArray(rawMessages) ? rawMessages : [];
   const [composerText, setComposerText] = useState('');
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -327,6 +348,11 @@ export function NexoraChatView({
   const [approveWorkflowDispatch, setApproveWorkflowDispatch] = useState(false);
   const [busySheetAction, setBusySheetAction] = useState(false);
 
+  // Settings Tab 4: Google Cloud Run Server Status & Direct URL Override
+  const [cloudHealth, setCloudHealth] = useState<HealthStatus | null>(null);
+  const [checkingCloud, setCheckingCloud] = useState(false);
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getBackendBaseUrl());
+
   // Voice & Clipboard State
   const [isListening, setIsListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -353,7 +379,9 @@ export function NexoraChatView({
       setCtrlSystemPrompt(nexoraAssistant.systemPrompt || '');
       setCtrlProjectContext(nexoraAssistant.projectContext || '');
       setCtrlMemoryEnabled(nexoraAssistant.memoryEnabled);
-      setCtrlTools(nexoraAssistant.toolPermissions || []);
+      setCtrlTools(
+        Array.isArray(nexoraAssistant.toolPermissions) ? nexoraAssistant.toolPermissions : []
+      );
     }
   }, [nexoraAssistant]);
 
@@ -372,11 +400,11 @@ export function NexoraChatView({
       if (githubStatus.connected) {
         studioApi
           .getGitHubRepos()
-          .then((r) => setRepos(r.repos))
+          .then((r) => setRepos(Array.isArray(r?.repos) ? r.repos : []))
           .catch(() => {});
         studioApi
           .getGitHubBranches(githubStatus.selectedRepo)
-          .then((b) => setBranches(b.branches))
+          .then((b) => setBranches(Array.isArray(b?.branches) ? b.branches : []))
           .catch(() => {});
       } else if (githubStatus.oauthConfigured) {
         studioApi
@@ -389,13 +417,33 @@ export function NexoraChatView({
     }
   }, [githubStatus]);
 
+  const loadCloudHealth = useCallback(async () => {
+    try {
+      const health = await studioApi.getHealth();
+      setCloudHealth(health);
+    } catch {
+      setCloudHealth(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeSheet === 'settings' && settingsTab === 'security') {
+      void loadCloudHealth();
+    }
+  }, [activeSheet, settingsTab, loadCloudHealth]);
+
   const loadMessages = useCallback(async (convId: string) => {
     try {
       const res = await studioApi.getMessages(convId);
-      setMessages(res.messages);
-      saveOfflineSnapshot({ messagesByConv: { [convId]: res.messages } });
+      const nextMessages = Array.isArray(res?.messages) ? res.messages : [];
+      setMessages(nextMessages);
+      saveOfflineSnapshot({ messagesByConv: { [convId]: nextMessages } });
     } catch {
-      // Keep cached messages on offline fallback
+      const snap = loadOfflineSnapshot();
+      const cached = snap.messagesByConv?.[convId];
+      if (Array.isArray(cached)) {
+        setMessages(cached);
+      }
     }
   }, []);
 
@@ -411,8 +459,7 @@ export function NexoraChatView({
 
   useEffect(() => {
     const handler = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) return;
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS' && event.data?.provider === 'github') {
         setStatusNote('GitHub connected securely via OAuth.');
         onRefreshAll();
@@ -512,7 +559,7 @@ export function NexoraChatView({
         },
         {
           onUserMessage: (msg) => {
-            setMessages((prev) => [...prev, msg]);
+            setMessages((prev) => [...(Array.isArray(prev) ? prev : []), msg]);
           },
           onConversationUpdated: () => {
             onRefreshAll();
@@ -548,7 +595,7 @@ export function NexoraChatView({
                 ...prev,
                 [assistantId]: {
                   ...cur,
-                  toolInvocations: [...cur.toolInvocations, record],
+                  toolInvocations: [...(Array.isArray(cur.toolInvocations) ? cur.toolInvocations : []), record],
                 },
               };
             });
@@ -559,7 +606,7 @@ export function NexoraChatView({
               if (savedMsg.assistantId) delete copy[savedMsg.assistantId];
               return copy;
             });
-            setMessages((prev) => [...prev, savedMsg]);
+            setMessages((prev) => [...(Array.isArray(prev) ? prev : []), savedMsg]);
             if (autoSpeakReplies && savedMsg.content) {
               handleSpeakMessage(savedMsg.id, savedMsg.content);
             }
@@ -754,8 +801,9 @@ export function NexoraChatView({
         query: searchQuery.trim(),
         language: wikiLang,
       });
-      setSearchResults(res.items);
-      if (res.items.length === 0) {
+      const items = Array.isArray(res?.items) ? res.items : [];
+      setSearchResults(items);
+      if (items.length === 0) {
         setStatusNote('No results found for this query.');
       }
     } catch (err) {
@@ -770,8 +818,8 @@ export function NexoraChatView({
     setErrorNote(null);
     try {
       const res = await studioApi.runStaticDiagnostics();
-      setDiagFindings(res.findings);
-      setDiagScannedCount(res.scannedFiles);
+      setDiagFindings(Array.isArray(res?.findings) ? res.findings : []);
+      setDiagScannedCount(res?.scannedFiles ?? 0);
       if (res.note) setStatusNote(res.note);
     } catch (err) {
       setErrorNote(err instanceof Error ? err.message : 'Diagnostics scan failed.');
@@ -908,6 +956,41 @@ export function NexoraChatView({
     setStatusNote('Downloaded .env setup template for post-download deployment.');
   };
 
+  const handleVerifyCloudAndGemini = async () => {
+    setCheckingCloud(true);
+    setErrorNote(null);
+    try {
+      const health = await studioApi.getHealth();
+      setCloudHealth(health);
+      const testRes = await studioApi.testProvider({
+        providerId: geminiProvider?.id || 'gemini-official',
+        type: 'gemini',
+        model: geminiProvider?.defaultModel || health.configuredModel || '',
+      });
+      setStatusNote(
+        `Cloud Server OK (${health.cloudRunService || health.service}) · ${testRes.message}`
+      );
+      await onRefreshAll();
+    } catch (err) {
+      setErrorNote(
+        err instanceof Error ? err.message : 'Google Cloud server verification failed.'
+      );
+    } finally {
+      setCheckingCloud(false);
+    }
+  };
+
+  const handleSaveBackendUrlOverride = async (nextUrl: string) => {
+    setErrorNote(null);
+    const saved = setBackendBaseUrl(nextUrl);
+    if (!saved.ok || 'error' in saved) {
+      setErrorNote('error' in saved ? saved.error : 'Invalid Cloud Run URL.');
+      return;
+    }
+    setBackendUrlInput(saved.url);
+    await handleVerifyCloudAndGemini();
+  };
+
   const handleSyncGitHub = async () => {
     setBusySheetAction(true);
     setErrorNote(null);
@@ -948,7 +1031,8 @@ export function NexoraChatView({
       });
       setPrResult(res);
       setApproveCommitPush(false);
-      setStatusNote(`Committed ${res.committedFiles.length} file(s) to ${res.workingBranch}.`);
+      const committed = Array.isArray(res?.committedFiles) ? res.committedFiles : [];
+      setStatusNote(`Committed ${committed.length} file(s) to ${res.workingBranch}.`);
       await onRefreshAll();
     } catch (err) {
       setErrorNote(err instanceof Error ? err.message : 'GitHub commit failed.');
@@ -1028,7 +1112,7 @@ export function NexoraChatView({
               if (next === 'settings') {
                 studioApi
                   .getAuditTrail()
-                  .then((r) => setAuditEntries(r.entries))
+                  .then((r) => setAuditEntries(Array.isArray(r?.entries) ? r.entries : []))
                   .catch(() => {});
               }
             }}
@@ -1298,19 +1382,23 @@ export function NexoraChatView({
                       {/* Verified Sources */}
                       {m.sources && m.sources.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[#1E2D45] pt-2">
-                          {m.sources.map((s, idx) => (
-                            <a
-                              key={`${s.uri}-${idx}`}
-                              href={s.uri}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#1E2D45] bg-[#060911] px-2 py-1 text-[11px] text-[#10F5A0] hover:border-[#10F5A0]"
-                            >
-                              <Globe className="h-3 w-3 shrink-0" />
-                              <span className="max-w-[180px] truncate">{s.title || s.uri}</span>
-                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                            </a>
-                          ))}
+                          {m.sources.map((s, idx) => {
+                            const safeUri = toSafeExternalUrl(s.uri);
+                            if (!safeUri) return null;
+                            return (
+                              <a
+                                key={`${safeUri}-${idx}`}
+                                href={safeUri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#1E2D45] bg-[#060911] px-2 py-1 text-[11px] text-[#10F5A0] hover:border-[#10F5A0]"
+                              >
+                                <Globe className="h-3 w-3 shrink-0" />
+                                <span className="max-w-[180px] truncate">{s.title || safeUri}</span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                              </a>
+                            );
+                          })}
                         </div>
                       )}
 
@@ -1372,7 +1460,9 @@ export function NexoraChatView({
                           onClick={() =>
                             studioApi
                               .deleteMessage(m.id)
-                              .then((r) => setMessages(r.messages))
+                              .then((r) =>
+                                setMessages(Array.isArray(r?.messages) ? r.messages : [])
+                              )
                               .catch((err) =>
                                 setErrorNote(
                                   err instanceof Error ? err.message : 'Failed to delete message.'
@@ -1413,7 +1503,7 @@ export function NexoraChatView({
                         </span>
                       </div>
 
-                      {slot.toolInvocations.length > 0 && (
+                      {Array.isArray(slot.toolInvocations) && slot.toolInvocations.length > 0 && (
                         <div className="mb-2 space-y-1">
                           {slot.toolInvocations.map((t, i) => (
                             <div
@@ -1690,25 +1780,32 @@ export function NexoraChatView({
 
                     {searchResults.length > 0 && (
                       <div className="space-y-2 border-t border-[#1E2D45] pt-3">
-                        {searchResults.map((item, idx) => (
-                          <div
-                            key={idx}
-                            className="space-y-1 rounded-xl border border-[#1E2D45] bg-[#0B111E] p-3"
-                          >
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-[#10F5A0] hover:underline"
+                        {searchResults.map((item, idx) => {
+                          const safeUrl = toSafeExternalUrl(item.url);
+                          return (
+                            <div
+                              key={idx}
+                              className="space-y-1 rounded-xl border border-[#1E2D45] bg-[#0B111E] p-3"
                             >
-                              {item.title}
-                              <ExternalLink className="h-3 w-3 shrink-0" />
-                            </a>
-                            <p className="text-[11px] leading-relaxed text-slate-300">
-                              {item.snippet}
-                            </p>
-                          </div>
-                        ))}
+                              {safeUrl ? (
+                                <a
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-semibold text-[#10F5A0] hover:underline"
+                                >
+                                  {item.title}
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              ) : (
+                                <div className="font-semibold text-slate-200">{item.title}</div>
+                              )}
+                              <p className="text-[11px] leading-relaxed text-slate-300">
+                                {item.snippet}
+                              </p>
+                            </div>
+                          );
+                        })}
                         <button
                           type="button"
                           onClick={() => {
@@ -2092,9 +2189,9 @@ export function NexoraChatView({
                           <Lock className="h-3.5 w-3.5" />
                           Disconnect
                         </button>
-                      ) : githubAuthUrl ? (
+                      ) : toSafeExternalUrl(githubAuthUrl) ? (
                         <a
-                          href={githubAuthUrl}
+                          href={toSafeExternalUrl(githubAuthUrl) || '#'}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#10F5A0] px-3.5 font-semibold text-[#060911]"
@@ -2111,18 +2208,15 @@ export function NexoraChatView({
                     {!githubStatus?.oauthConfigured && !githubStatus?.connected && (
                       <div className="space-y-1.5 rounded-xl border border-amber-400/40 bg-amber-950/25 p-3 text-amber-100">
                         <div className="font-semibold text-amber-200">
-                          GitHub OAuth Callback URLs
+                          GitHub OAuth Callback URL
                         </div>
                         <div className="text-[11px] text-amber-100/90">
-                          Private repos &amp; push ke liye AI Studio Secrets mein{' '}
+                          Private repos &amp; push ke liye server environment mein{' '}
                           <span className="font-mono">GITHUB_CLIENT_ID</span> aur{' '}
                           <span className="font-mono">GITHUB_CLIENT_SECRET</span> add karein. Public repo sync bina OAuth ke bhi neeche chalega.
                         </div>
                         <div className="break-all font-mono text-[10px] text-amber-200">
-                          {CALLBACK_DEV}
-                        </div>
-                        <div className="break-all font-mono text-[10px] text-amber-200">
-                          {CALLBACK_PRE}
+                          {LIVE_OAUTH_CALLBACK}
                         </div>
                       </div>
                     )}
@@ -2235,7 +2329,7 @@ export function NexoraChatView({
                         {buildInfo.error && (
                           <div className="text-amber-200">{buildInfo.error}</div>
                         )}
-                        {buildInfo.workflows.length > 0 && (
+                        {Array.isArray(buildInfo.workflows) && buildInfo.workflows.length > 0 && (
                           <div className="space-y-2">
                             <label className="flex items-center gap-2 text-slate-200">
                               <input
@@ -2265,37 +2359,46 @@ export function NexoraChatView({
                             ))}
                           </div>
                         )}
-                        {buildInfo.runs.map((run) => (
-                          <div key={run.id} className="space-y-1 rounded-lg bg-[#0B111E] p-2.5">
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold text-slate-100">
-                                {run.name} · {run.conclusion || run.status}
-                              </span>
-                              <a
-                                href={run.htmlUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[#10F5A0] underline"
-                              >
-                                Logs
-                              </a>
+                        {(Array.isArray(buildInfo.runs) ? buildInfo.runs : []).map((run) => {
+                          const safeRunUrl = toSafeExternalUrl(run.htmlUrl);
+                          return (
+                            <div key={run.id} className="space-y-1 rounded-lg bg-[#0B111E] p-2.5">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-slate-100">
+                                  {run.name} · {run.conclusion || run.status}
+                                </span>
+                                {safeRunUrl && (
+                                  <a
+                                    href={safeRunUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[#10F5A0] underline"
+                                  >
+                                    Logs
+                                  </a>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400">{run.plainSummary}</div>
+                              {run.conclusion === 'success' &&
+                                (Array.isArray(run.artifacts) ? run.artifacts : []).map((art) => {
+                                  const safeArtUrl = toSafeExternalUrl(art.downloadUrl);
+                                  if (!safeArtUrl) return null;
+                                  return (
+                                    <a
+                                      key={art.id}
+                                      href={safeArtUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[#10F5A0] underline"
+                                    >
+                                      <Download className="h-3 w-3" />
+                                      {art.name}
+                                    </a>
+                                  );
+                                })}
                             </div>
-                            <div className="text-[11px] text-slate-400">{run.plainSummary}</div>
-                            {run.conclusion === 'success' &&
-                              run.artifacts.map((art) => (
-                                <a
-                                  key={art.id}
-                                  href={art.downloadUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#10F5A0] underline"
-                                >
-                                  <Download className="h-3 w-3" />
-                                  {art.name}
-                                </a>
-                              ))}
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -2350,9 +2453,9 @@ export function NexoraChatView({
                     {prResult && (
                       <div className="space-y-1 rounded-xl border border-[#10F5A0]/40 bg-[#0B111E] p-3 text-slate-200">
                         <div>Committed to {prResult.workingBranch}</div>
-                        {prResult.prUrl && (
+                        {toSafeExternalUrl(prResult.prUrl) && (
                           <a
-                            href={prResult.prUrl}
+                            href={toSafeExternalUrl(prResult.prUrl) || '#'}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[#10F5A0] underline"
@@ -2565,6 +2668,90 @@ export function NexoraChatView({
                     </div>
                   </div>
 
+                  {/* Google Cloud Run Server & Direct Connection */}
+                  <div className="space-y-3 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-slate-100">
+                        <Globe className="h-4 w-4 text-[#10F5A0]" />
+                        Google Cloud Run Server
+                      </div>
+                      <span
+                        className={`rounded-lg px-2 py-0.5 font-mono text-[10px] ${
+                          cloudHealth?.ok
+                            ? 'bg-[#10F5A0]/15 text-[#10F5A0]'
+                            : 'bg-amber-950/50 text-amber-300'
+                        }`}
+                      >
+                        {cloudHealth?.ok
+                          ? cloudHealth.cloudRun
+                            ? 'CLOUD RUN LIVE'
+                            : 'SERVER LIVE'
+                          : 'CHECK NEEDED'}
+                      </span>
+                    </div>
+                    <div className="space-y-1 rounded-xl border border-[#1E2D45] bg-[#0B111E] p-3 font-mono text-[11px] text-slate-300">
+                      <div>
+                        Active Target:{' '}
+                        <span className="text-[#10F5A0]">
+                          {getBackendBaseUrl() ||
+                            (typeof window !== 'undefined'
+                              ? `${window.location.origin} (Same-Origin)`
+                              : 'Same-Origin')}
+                        </span>
+                      </div>
+                      {cloudHealth && (
+                        <>
+                          <div>
+                            Service: {cloudHealth.cloudRunService || cloudHealth.service} · DB:{' '}
+                            {cloudHealth.database}
+                          </div>
+                          <div>
+                            Gemini Model: {cloudHealth.configuredModel} (Key:{' '}
+                            {cloudHealth.geminiConfigured ? 'Configured' : 'Missing'})
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <input
+                        type="url"
+                        value={backendUrlInput}
+                        onChange={(e) => setBackendUrlInput(e.target.value)}
+                        placeholder="Optional custom https://...run.app URL (blank = same-origin Cloud Run)"
+                        className="min-h-[38px] w-full rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 text-slate-100 focus:border-[#10F5A0] focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleVerifyCloudAndGemini}
+                          disabled={checkingCloud}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#10F5A0] px-3.5 font-semibold text-[#060911] disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${checkingCloud ? 'animate-spin' : ''}`} />
+                          {checkingCloud ? 'Checking...' : 'Verify Cloud Server & Gemini'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveBackendUrlOverride(backendUrlInput)}
+                          disabled={checkingCloud}
+                          className="min-h-[38px] rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3.5 text-slate-200"
+                        >
+                          Save Server URL
+                        </button>
+                        {getBackendBaseUrl() && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveBackendUrlOverride('')}
+                            disabled={checkingCloud}
+                            className="min-h-[38px] rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3.5 text-slate-300"
+                          >
+                            Use Same-Origin Cloud Server
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Gemini Server Key & Download Setup */}
                   <div className="space-y-3 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4">
                     <div className="flex items-center justify-between gap-2">
@@ -2598,6 +2785,56 @@ export function NexoraChatView({
                       <Download className="h-3.5 w-3.5" />
                       Download .env Setup Template
                     </button>
+                  </div>
+
+                  {/* Optional Cloud Run API Access Token */}
+                  <div className="space-y-3 rounded-2xl border border-[#1E2D45] bg-[#060911] p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-slate-100">
+                        <ShieldCheck className="h-4 w-4 text-sky-300" />
+                        Backend API Access Token (Optional)
+                      </div>
+                      <span className="rounded-lg bg-[#101829] px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                        {getApiToken() ? 'TOKEN SET' : 'NONE'}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed text-slate-300">
+                      Agar Cloud Run backend par <span className="font-mono text-[#10F5A0]">NEXORA_API_TOKEN</span> enabled hai, toh session token yahan save karein.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="password"
+                        defaultValue={getApiToken()}
+                        id="nexora-api-token-input"
+                        placeholder="Optional NEXORA_API_TOKEN"
+                        className="min-h-[38px] flex-1 rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 text-slate-100 focus:border-[#10F5A0] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const el = document.getElementById('nexora-api-token-input') as HTMLInputElement | null;
+                          setApiToken(el?.value || '');
+                          setStatusNote('Session API token updated.');
+                          void onRefreshAll();
+                        }}
+                        className="min-h-[38px] rounded-xl bg-[#10F5A0] px-3.5 font-semibold text-[#060911]"
+                      >
+                        Save Token
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearApiToken();
+                          const el = document.getElementById('nexora-api-token-input') as HTMLInputElement | null;
+                          if (el) el.value = '';
+                          setStatusNote('Session API token cleared.');
+                          void onRefreshAll();
+                        }}
+                        className="min-h-[38px] rounded-xl border border-[#1E2D45] bg-[#0B111E] px-3 text-slate-300"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -2665,7 +2902,8 @@ export function NexoraChatView({
                             .deleteConversation(c.id)
                             .then((r) => {
                               if (activeConvId === c.id) {
-                                const nextId = r.conversations[0]?.id || null;
+                                const remaining = Array.isArray(r?.conversations) ? r.conversations : [];
+                                const nextId = remaining[0]?.id || null;
                                 setActiveConvId(nextId);
                                 if (!nextId) setMessages([]);
                               }

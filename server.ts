@@ -42,16 +42,29 @@ import {
   buildAssistantSystemPrompt,
   formatProviderError,
   generateAssistantTurn,
+  getConfiguredGeminiFallbackModel,
+  getConfiguredGeminiModel,
   sanitizeGeminiModel,
   testProviderConnection,
 } from './server/providers.ts';
-import { isSensitiveFilePath, redactSecrets } from './server/security.ts';
+import {
+  createCorsMiddleware,
+  createOptionalApiAuthMiddleware,
+  createRateLimiter,
+} from './server/middleware.ts';
+import {
+  encryptSecretValue,
+  isSensitiveFilePath,
+  redactSecrets,
+  sanitizeSafeRepoPath,
+} from './server/security.ts';
 import {
   runAndroidApkAuditReport,
   runProjectDiagnosticsScan,
   runWebSearchQuery,
   runWikipediaSearchQuery,
 } from './server/tools.ts';
+import { buildZipArchiveBuffer } from './server/zipDownload.ts';
 import type {
   Assistant,
   ChatMode,
@@ -66,13 +79,56 @@ import type {
 dotenv.config();
 initDatabase();
 
-const app = express();
+export const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(createCorsMiddleware());
 app.use(express.json({ limit: '10mb' }));
 
-// Health check
+// Health check (always unauthenticated for Cloud Run probes)
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, timestamp: new Date().toISOString() });
+  try {
+    const row = db.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
+    const healthy = Boolean(row?.ok === 1);
+    const configuredModel = getConfiguredGeminiModel();
+    res.json({
+      ok: healthy,
+      status: healthy ? 'healthy' : 'degraded',
+      service: 'nexora-ai-studio-backend',
+      database: healthy ? 'ok' : 'error',
+      geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+      model: configuredModel,
+      configuredModel,
+      fallbackModel: getConfiguredGeminiFallbackModel(),
+      authRequired: Boolean((process.env.NEXORA_API_TOKEN || '').trim()),
+      persistence: process.env.DB_PATH ? 'configured_path' : 'local_sqlite',
+      cloudRun: Boolean(process.env.K_SERVICE),
+      cloudRunService: process.env.K_SERVICE || null,
+      publicUrl: (process.env.APP_URL || '').trim() || null,
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    res.status(503).json({
+      ok: false,
+      status: 'unavailable',
+      service: 'nexora-ai-studio-backend',
+      database: 'unavailable',
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
+
+// Enforce optional Bearer token authentication across /api/* when NEXORA_API_TOKEN is configured
+app.use('/api', createOptionalApiAuthMiddleware());
+
+const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 30, keyPrefix: 'ai' });
+const searchLimiter = createRateLimiter({ windowMs: 60_000, max: 30, keyPrefix: 'search' });
+const zipLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'zip' });
 
 app.get('/api/access/status', (_req: Request, res: Response) => {
   res.json({ unlocked: true });
@@ -108,7 +164,7 @@ app.post('/api/providers', (req: Request, res: Response) => {
     type === 'gemini'
       ? ''
       : apiKey !== undefined
-      ? apiKey
+      ? encryptSecretValue(apiKey)
       : existing?.api_key || '';
 
   if (existing) {
@@ -137,7 +193,7 @@ app.delete('/api/providers/:id', (req: Request, res: Response) => {
   res.json({ providers: listProvidersSanitized() });
 });
 
-app.post('/api/providers/test', async (req: Request, res: Response) => {
+app.post('/api/providers/test', aiLimiter, async (req: Request, res: Response) => {
   const providerId = String(req.body?.providerId || '');
   const type = String(req.body?.type || 'gemini') as ProviderType;
   const endpoint = req.body?.endpoint ? String(req.body.endpoint) : undefined;
@@ -185,7 +241,7 @@ app.post('/api/assistants', (req: Request, res: Response) => {
   const providerId = String(b.providerId || (provider === 'gemini' ? 'gemini-official' : provider === 'grok' ? 'grok-xai' : 'custom'));
   const model =
     provider === 'gemini'
-      ? sanitizeGeminiModel(String(b.model || 'gemini-4-hydrogen'))
+      ? sanitizeGeminiModel(String(b.model || getConfiguredGeminiModel()))
       : String(b.model || 'grok-3');
 
   const id = crypto.randomUUID();
@@ -290,17 +346,18 @@ app.post('/api/assistants/:id/duplicate', (req: Request, res: Response) => {
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO assistants (
-      id, name, provider, provider_id, model, system_prompt, personality,
+      id, name, provider, provider_id, model, reasoning_level, system_prompt, personality,
       communication_style, language_preference, role, project_context,
       memory_enabled, memory_summary, tool_permissions, can_collaborate,
       avatar_color, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     `${source.name} (Copy)`,
     source.provider,
     source.providerId,
     source.model,
+    source.reasoningLevel || 'HIGH',
     source.systemPrompt,
     source.personality,
     source.communicationStyle,
@@ -492,7 +549,7 @@ app.post('/api/conversations/:id/clear', (req: Request, res: Response) => {
   res.json({ ok: true, messages: [] });
 });
 
-app.post('/api/tools/quick-search', async (req: Request, res: Response) => {
+app.post('/api/tools/quick-search', searchLimiter, async (req: Request, res: Response) => {
   const mode = req.body?.mode === 'wikipedia' ? 'wikipedia' : 'web';
   const query = String(req.body?.query || '').trim();
   const language = req.body?.language === 'hi' ? 'hi' : 'en';
@@ -515,7 +572,7 @@ app.post('/api/tools/quick-search', async (req: Request, res: Response) => {
       });
     }
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Quick search failed.' });
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Quick search failed.') });
   }
 });
 
@@ -548,7 +605,7 @@ app.delete('/api/messages/:id', (req: Request, res: Response) => {
 // ========================
 // Streaming Chat & Multi-AI Discussion Endpoint (SSE)
 // ========================
-app.post('/api/conversations/:id/stream', async (req: Request, res: Response) => {
+app.post('/api/conversations/:id/stream', aiLimiter, async (req: Request, res: Response) => {
   const conversationId = String(req.params.id);
   const conv = listConversations().find((c) => c.id === conversationId);
   if (!conv) {
@@ -580,8 +637,16 @@ app.post('/api/conversations/:id/stream', async (req: Request, res: Response) =>
     res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
   };
 
+  // Send periodic SSE comments to prevent Cloud Run / proxy idle timeouts during tool calls
+  const keepaliveTimer = setInterval(() => {
+    if (!res.writableEnded) {
+      res.write(': keepalive\n\n');
+    }
+  }, 8000);
+
   const abortController = new AbortController();
   res.on('close', () => {
+    clearInterval(keepaliveTimer);
     if (!res.writableEnded) {
       abortController.abort();
     }
@@ -851,14 +916,16 @@ app.post('/api/conversations/:id/stream', async (req: Request, res: Response) =>
     sendEvent('done', { ok: true });
     res.end();
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Streaming failed';
+    const errMsg = redactSecrets(err instanceof Error ? err.message : 'Streaming failed');
     sendEvent('error', { message: errMsg });
     res.end();
+  } finally {
+    clearInterval(keepaliveTimer);
   }
 });
 
 // Summarize discussion using coordinator & optionally save to memory
-app.post('/api/conversations/:id/summarize', async (req: Request, res: Response) => {
+app.post('/api/conversations/:id/summarize', aiLimiter, async (req: Request, res: Response) => {
   const conversationId = String(req.params.id);
   const conv = listConversations().find((c) => c.id === conversationId);
   if (!conv) {
@@ -995,7 +1062,7 @@ app.put('/api/tasks/:id', (req: Request, res: Response) => {
   res.json({ task: listTasks().find((t) => t.id === id), tasks: listTasks() });
 });
 
-app.post('/api/tasks/:id/execute', (req: Request, res: Response) => {
+app.post('/api/tasks/:id/execute', aiLimiter, (req: Request, res: Response) => {
   const id = String(req.params.id);
   const existing = listTasks().find((t) => t.id === id);
   if (!existing) {
@@ -1048,7 +1115,7 @@ app.post('/api/workspace/cancel/:runId', (req: Request, res: Response) => {
   res.json({ cancelled: true, activeCount: activeWorkspaceRuns.size });
 });
 
-app.post('/api/workspace/plan', async (req: Request, res: Response) => {
+app.post('/api/workspace/plan', aiLimiter, async (req: Request, res: Response) => {
   const b = req.body || {};
   const prompt = redactSecrets(String(b.prompt || '').trim());
   const targets = (Array.isArray(b.targets) ? b.targets : []) as Array<{
@@ -1166,7 +1233,7 @@ Respond ONLY in valid JSON:
   }
 });
 
-app.post('/api/workspace/run-step', async (req: Request, res: Response) => {
+app.post('/api/workspace/run-step', aiLimiter, async (req: Request, res: Response) => {
   const b = req.body || {};
   const runId = String(b.runId || crypto.randomUUID());
   const maxConcurrency = Math.min(Math.max(Number(b.maxConcurrency || 3), 1), 6);
@@ -1305,11 +1372,15 @@ app.post('/api/files', (req: Request, res: Response) => {
   const items = Array.isArray(req.body?.files) ? req.body.files : [req.body];
   const now = new Date().toISOString();
   let skippedSensitive = 0;
+  let insertedCount = 0;
 
   const insert = db.transaction(() => {
     for (const item of items) {
-      const filePath = String(item?.path || item?.name || '').trim().replace(/^\/+/, '');
-      if (!filePath) continue;
+      const filePath = sanitizeSafeRepoPath(String(item?.path || item?.name || ''));
+      if (!filePath) {
+        skippedSensitive++;
+        continue;
+      }
       if (isSensitiveFilePath(filePath)) {
         skippedSensitive++;
         continue;
@@ -1349,16 +1420,24 @@ app.post('/api/files', (req: Request, res: Response) => {
         String(item?.source || 'upload'),
         now
       );
+      insertedCount++;
     }
   });
 
   insert();
-  res.status(201).json({ files: listProjectFiles(), skippedSensitive });
+  if (insertedCount === 0 && skippedSensitive > 0) {
+    res.status(400).json({
+      error: 'Unsafe, sensitive, or traversal file paths are rejected.',
+      skippedSensitive,
+    });
+    return;
+  }
+  res.status(201).json({ files: listProjectFiles(), patches: listPendingPatches(), skippedSensitive });
 });
 
 app.delete('/api/files/:id', (req: Request, res: Response) => {
   db.prepare('DELETE FROM project_files WHERE id = ?').run(String(req.params.id));
-  res.json({ files: listProjectFiles() });
+  res.json({ files: listProjectFiles(), patches: listPendingPatches() });
 });
 
 app.post('/api/files/android-audit', (_req: Request, res: Response) => {
@@ -1386,11 +1465,11 @@ app.get('/api/files/export', (_req: Request, res: Response) => {
 });
 
 app.post('/api/files/propose-patch', (req: Request, res: Response) => {
-  const filePath = String(req.body?.filePath || '').trim().replace(/^\/+/, '');
+  const filePath = sanitizeSafeRepoPath(String(req.body?.filePath || ''));
   const proposedContent = redactSecrets(String(req.body?.proposedContent || ''));
   const summary = redactSecrets(String(req.body?.summary || 'Manual editor patch')).trim();
   if (!filePath || !proposedContent) {
-    res.status(400).json({ error: 'filePath and proposedContent are required.' });
+    res.status(400).json({ error: 'Valid safe filePath and proposedContent are required.' });
     return;
   }
   if (isSensitiveFilePath(filePath)) {
@@ -1415,7 +1494,7 @@ app.post('/api/files/propose-patch', (req: Request, res: Response) => {
     commitSha: null,
   });
 
-  res.status(201).json({ patches: listPendingPatches() });
+  res.status(201).json({ files: listProjectFiles(), patches: listPendingPatches() });
 });
 
 app.post('/api/patches/:id/approve', (req: Request, res: Response) => {
@@ -1480,7 +1559,7 @@ app.post('/api/patches/:id/reject', (req: Request, res: Response) => {
       commitSha: null,
     });
   }
-  res.json({ patches: listPendingPatches() });
+  res.json({ files: listProjectFiles(), patches: listPendingPatches() });
 });
 
 // ========================
@@ -1554,7 +1633,7 @@ app.get('/api/support-team/tasks', (_req: Request, res: Response) => {
   res.json({ tasks: listSupportTasks(), patches: listPendingPatches() });
 });
 
-app.post('/api/support-team/tasks', async (req: Request, res: Response) => {
+app.post('/api/support-team/tasks', aiLimiter, async (req: Request, res: Response) => {
   try {
     const task = await startSupportCodingTask({
       instruction: String(req.body?.instruction || ''),
@@ -1569,7 +1648,7 @@ app.post('/api/support-team/tasks', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/support-team/tasks/:id/clarify', async (req: Request, res: Response) => {
+app.post('/api/support-team/tasks/:id/clarify', aiLimiter, async (req: Request, res: Response) => {
   const existing = getSupportTaskById(String(req.params.id));
   if (!existing) {
     res.status(404).json({ error: 'Support task not found.' });
@@ -1591,7 +1670,7 @@ app.post('/api/support-team/tasks/:id/clarify', async (req: Request, res: Respon
   }
 });
 
-app.post('/api/support-team/tasks/:id/approve-plan', async (req: Request, res: Response) => {
+app.post('/api/support-team/tasks/:id/approve-plan', aiLimiter, async (req: Request, res: Response) => {
   try {
     const task = await approvePlanAndGenerateEdits(
       String(req.params.id),
@@ -1603,7 +1682,7 @@ app.post('/api/support-team/tasks/:id/approve-plan', async (req: Request, res: R
   }
 });
 
-app.post('/api/support-team/tasks/:id/commit', async (req: Request, res: Response) => {
+app.post('/api/support-team/tasks/:id/commit', aiLimiter, async (req: Request, res: Response) => {
   try {
     const task = await commitSupportTaskToGitHub({
       taskId: String(req.params.id),
@@ -1622,6 +1701,52 @@ app.delete('/api/support-team/tasks/:id', (req: Request, res: Response) => {
   res.json({ tasks: listSupportTasks() });
 });
 
+app.get('/api/download/android-app.zip', zipLimiter, (_req: Request, res: Response) => {
+  try {
+    const rootDir = process.cwd();
+    const { buffer } = buildZipArchiveBuffer(rootDir, [
+      'android-app',
+      '.github/workflows/android-apk.yml',
+      'docs/ANDROID_ARCHITECTURE_AND_AUDIT.md',
+    ]);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="nexora-native-android-app.zip"');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'ZIP build failed') });
+  }
+});
+
+app.get('/api/download/project.zip', zipLimiter, (_req: Request, res: Response) => {
+  try {
+    const rootDir = process.cwd();
+    const { buffer } = buildZipArchiveBuffer(rootDir, [
+      'android-app',
+      '.github',
+      'docs',
+      'src',
+      'server',
+      'server.ts',
+      'package.json',
+      'tsconfig.json',
+      'vite.config.ts',
+      'index.html',
+      'metadata.json',
+      '.env.example',
+      'Dockerfile',
+      '.dockerignore',
+      'README.md',
+    ]);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="nexora-ai-studio-full.zip"');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'ZIP build failed') });
+  }
+});
+
 app.use('/api/*', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
@@ -1637,7 +1762,7 @@ app.use((err: unknown, _req: Request, res: Response, next: express.NextFunction)
 // ========================
 // Vite / Static Frontend Serving
 // ========================
-async function startServer() {
+export async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
 
@@ -1658,12 +1783,31 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`JARVIS AI Team Studio running on http://0.0.0.0:${PORT}`);
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down cleanly...`);
+    server.close(() => {
+      try {
+        db.close();
+      } catch {
+        // ignore already closed
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+  return server;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (process.env.NEXORA_SKIP_LISTEN !== '1') {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
