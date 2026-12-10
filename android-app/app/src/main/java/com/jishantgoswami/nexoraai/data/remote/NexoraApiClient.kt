@@ -153,6 +153,7 @@ class NexoraApiClient(
     }
 
     suspend fun getTasks() = io { call<TasksResponse>("/api/tasks") }
+    suspend fun getSupportTasks() = io { call<SupportTasksResponse>("/api/support-team/tasks") }
     suspend fun createTask(title: String, description: String, assistantId: String?, teamId: String?) = io {
         call<TaskMutationResponse>("/api/tasks", "POST", body("title" to str(title), "description" to str(description), "assignedAssistantId" to str(assistantId), "assignedTeamId" to str(teamId)))
     }
@@ -223,5 +224,3 @@ class NexoraApiClient(
     private suspend fun <T> io(block: () -> T): T = kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
 }
 
-@kotlinx.serialization.Serializable
-private data class SummarizeResponse(val message: ChatMessage? = null)
