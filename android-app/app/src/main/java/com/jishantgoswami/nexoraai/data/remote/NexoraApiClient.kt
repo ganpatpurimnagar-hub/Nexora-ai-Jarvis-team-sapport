@@ -117,19 +117,17 @@ class NexoraApiClient(
         )
         val req = buildRequest("/api/conversations/${q(conversationId)}/stream").newBuilder()
             .post(payload.toString().toRequestBody(mediaType)).header("Accept", "text/event-stream").build()
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            http.newCall(req).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("Stream request failed (HTTP ${response.code}).")
-                val source = response.body?.source() ?: throw IOException("Empty streaming response.")
-                var event = "message"
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    when {
-                        line.startsWith("event:") -> event = line.substringAfter(':').trim()
-                        line.startsWith("data:") -> {
-                            val data = line.substringAfter(':').trim()
-                            if (data.isNotEmpty()) emit(parseSseEvent(event, data))
-                        }
+        http.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Stream request failed (HTTP ${response.code}).")
+            val source = response.body?.source() ?: throw IOException("Empty streaming response.")
+            var event = "message"
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                when {
+                    line.startsWith("event:") -> event = line.substringAfter(':').trim()
+                    line.startsWith("data:") -> {
+                        val data = line.substringAfter(':').trim()
+                        if (data.isNotEmpty()) emit(parseSseEvent(event, data))
                     }
                 }
             }
@@ -206,7 +204,7 @@ class NexoraApiClient(
     }
     suspend fun getAuditTrail() = io { call<AuditTrailResponse>("/api/audit") }
     suspend fun quickSearch(mode: String, query: String, language: String) = io {
-        call<QuickSearchResponseCompat>("/api/tools/quick-search", "POST", body("mode" to str(mode), "query" to str(query), "language" to str(language)))
+        call<QuickSearchResponse>("/api/tools/quick-search", "POST", body("mode" to str(mode), "query" to str(query), "language" to str(language)))
     }
     suspend fun createSupportTask(instruction: String, repo: String, baseBranch: String, featureBranch: String) = io {
         call<SupportTasksResponse>("/api/support-team/tasks", "POST", body("instruction" to str(instruction), "repo" to str(repo), "baseBranch" to str(baseBranch), "featureBranch" to str(featureBranch)))
