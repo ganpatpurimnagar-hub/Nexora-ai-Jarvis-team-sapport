@@ -185,3 +185,47 @@ sealed interface StreamEvent {
     @Serializable data class Error(val message: String) : StreamEvent
     @Serializable data object Done : StreamEvent
 }
+
+
+@Serializable
+data class AssistantMutationResponse(val assistant: Assistant = Assistant(), val assistants: List<Assistant> = emptyList())
+@Serializable
+data class TeamMutationResponse(val team: Team = Team(), val teams: List<Team> = emptyList())
+@Serializable
+data class ConversationMutationResponse(val conversation: Conversation = Conversation(), val conversations: List<Conversation> = emptyList())
+@Serializable
+data class TaskMutationResponse(val task: StudioTask = StudioTask(), val tasks: List<StudioTask> = emptyList())
+@Serializable
+data class GitHubReposResponse(val repos: List<GitHubRepoInfo> = emptyList())
+@Serializable
+data class GitHubBranchesResponse(val branches: List<GitHubBranchInfo> = emptyList())
+@Serializable
+data class GitHubTreeResponse(val repo: String = "", val branch: String = "", val path: String = "", val entries: List<GitHubTreeEntry> = emptyList())
+@Serializable
+data class GitHubAuthUrlResponse(val configured: Boolean = false, val redirectUri: String = "", val url: String? = null, val message: String? = null)
+@Serializable
+data class GitHubCommitResponse(val ok: Boolean = false, val repo: String = "", val baseBranch: String = "", val workingBranch: String = "", val committedFiles: List<String> = emptyList(), val commitShas: List<CommitSha> = emptyList(), val prUrl: String? = null)
+@Serializable
+data class GitHubDispatchResponse(val ok: Boolean = false, val repo: String = "", val branch: String = "", val workflowId: String = "")
+@Serializable
+data class ProviderTestResponse(val ok: Boolean = false, val message: String = "", val modelUsed: String = "", val providers: List<ProviderConfig> = emptyList())
+@Serializable
+data class ProviderSaveResponse(val providers: List<ProviderConfig> = emptyList(), val updatedId: String = "")
+@Serializable
+data class QuickSearchResponseCompat(val mode: String = "", val items: List<QuickSearchResult> = emptyList())
+@Serializable
+data class TaskExecutionResponse(val started: Boolean = false, val taskId: String = "")
+@Serializable
+data class TaskStopResponse(val stopped: Boolean = false, val tasks: List<StudioTask> = emptyList())
+@Serializable
+data class GitHubImportResponse(val importedCount: Int = 0, val scannedCount: Int = 0, val repo: String = "", val branch: String = "")
+@Serializable
+data class GitHubImportFileResponse(val file: ProjectFile? = null, val files: List<ProjectFile> = emptyList())
+@Serializable
+data class ExportBundleResponse(val exportedAt: String = "", val project: String = "", val fileCount: Int = 0, val files: List<ExportedProjectFile> = emptyList())
+@Serializable
+data class ExportedProjectFile(val path: String = "", val language: String = "", val source: String = "", val content: String = "")
+@Serializable
+data class WorkspacePlanResponse(val plan: List<ProposedPlanStep> = emptyList(), val plannedBy: String = "")
+@Serializable
+data class ProposedPlanStep(val id: String = "", val role: String = "", val targetId: String = "", val targetName: String = "", val providerId: String = "", val instruction: String = "", val expectedOutput: String = "", val requiresApproval: Boolean = false)
