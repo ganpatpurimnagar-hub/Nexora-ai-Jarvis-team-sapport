@@ -31,6 +31,37 @@ data class SupportProposedFile(val path:String="", val action:String="create", v
 data class SupportTestCheck(val name:String="", val passed:Boolean=false, val output:String="")
 data class CommitSha(val path:String="", val sha:String="")
 data class SupportTaskLog(val timestamp:String="", val stage:String="", val message:String="")
-data class StaticDiagnosticsResponse(val passed:Boolean=false, val summary:String="", val checks:List<SupportTestCheck> = emptyList())
-data class QuickSearchResponse(val query:String="", val results:List<QuickSearchResult> = emptyList())
+data class StaticDiagnosticsResponse(val passed:Boolean=false, val summary:String="", val scannedFiles:Int=0, val findings:List<StaticDiagnosticFinding> = emptyList(), val checks:List<SupportTestCheck> = emptyList())
+data class StaticDiagnosticFinding(val file:String="", val line:Int=0, val severity:String="low", val issue:String="")
+data class QuickSearchResponse(val query:String="", val mode:String="", val items:List<QuickSearchResult> = emptyList())
 data class QuickSearchResult(val title:String="", val url:String="", val snippet:String="")
+
+data class HealthResponse(
+    val ok:Boolean=false,
+    val status:String="unknown",
+    val service:String="",
+    val version:String="",
+    val database:String="",
+    val geminiConfigured:Boolean=false,
+    val configuredModel:String="",
+    val fallbackModel:String?=null,
+    val cloudRun:Boolean=false,
+    val cloudRunService:String?=null,
+    val publicUrl:String?=null
+)
+data class AndroidAuditReport(
+    val scannedFiles:Int=0,
+    val minSdk:String?=null,
+    val targetSdk:String?=null,
+    val compileSdk:String?=null,
+    val apkCiReady:Boolean=false,
+    val findings:List<AndroidAuditFinding> = emptyList()
+)
+data class AndroidAuditFinding(
+    val category:String="",
+    val severity:String="low",
+    val file:String="",
+    val line:Int=0,
+    val title:String="",
+    val recommendation:String=""
+)
