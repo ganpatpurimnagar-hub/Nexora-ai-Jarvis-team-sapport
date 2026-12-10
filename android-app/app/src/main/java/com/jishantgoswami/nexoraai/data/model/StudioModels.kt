@@ -16,7 +16,7 @@ data class ProjectFile(val id:String="", val path:String="", val name:String="",
 data class PendingPatch(val id:String="", val filePath:String="", val originalContent:String="", val proposedContent:String="", val summary:String="", val assistantId:String?=null, val assistantName:String="", val providerUsed:String?=null, val taskId:String?=null, val status:String="pending", val commitSha:String?=null, val approvedAt:String?=null, val createdAt:String="")
 data class MemoryEntry(val id:String="", val scope:String="project", val scopeId:String="", val category:String="fact", val title:String="", val content:String="", val createdAt:String="", val updatedAt:String="")
 data class OfflineNote(val id:String="", val title:String="", val content:String="", val createdAt:String="")
-data class OfflineLocalTask(val id:String="", val title:String="", val completed:Boolean=false, val createdAt:String="")
+data class OfflineLocalTask(val id:String="", val title:String="", val completed:Boolean=false, val createdAt:String="") { val done:Boolean get() = completed }
 data class GitHubStatus(val connected:Boolean=false, val oauthConfigured:Boolean=false, val authMethod:String="none", val username:String?=null, val avatarUrl:String?=null, val selectedRepo:String="", val selectedBranch:String="", val workingBranch:String="", val projectDir:String="", val updatedAt:String?=null)
 data class GitHubRepoInfo(val fullName:String="", val name:String="", val private:Boolean=false, val defaultBranch:String="main", val description:String?=null, val htmlUrl:String="")
 data class GitHubBranchInfo(val name:String="", val protected:Boolean=false, val sha:String="")
