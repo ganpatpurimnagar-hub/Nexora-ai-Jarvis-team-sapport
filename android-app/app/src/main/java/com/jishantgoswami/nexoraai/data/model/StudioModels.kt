@@ -113,7 +113,8 @@ data class AssistantsResponse(val assistants: List<Assistant> = emptyList())
 @Serializable
 data class SupportTasksResponse(
     val tasks: List<SupportCodingTask> = emptyList(),
-    val patches: List<PendingPatch> = emptyList()
+    val patches: List<PendingPatch> = emptyList(),
+    val task: SupportCodingTask? = null
 )
 
 @Serializable
@@ -220,7 +221,7 @@ data class TaskStopResponse(val stopped: Boolean = false, val tasks: List<Studio
 @Serializable
 data class GitHubImportResponse(val importedCount: Int = 0, val scannedCount: Int = 0, val repo: String = "", val branch: String = "")
 @Serializable
-data class GitHubImportFileResponse(val file: ProjectFile? = null, val files: List<ProjectFile> = emptyList())
+data class GitHubImportFileResponse(val file: ProjectFile? = null, val files: List<ProjectFile> = emptyList(), val patches: List<PendingPatch> = emptyList())
 @Serializable
 data class ExportBundleResponse(val exportedAt: String = "", val project: String = "", val fileCount: Int = 0, val files: List<ExportedProjectFile> = emptyList())
 @Serializable
@@ -229,3 +230,7 @@ data class ExportedProjectFile(val path: String = "", val language: String = "",
 data class WorkspacePlanResponse(val plan: List<ProposedPlanStep> = emptyList(), val plannedBy: String = "")
 @Serializable
 data class ProposedPlanStep(val id: String = "", val role: String = "", val targetId: String = "", val targetName: String = "", val providerId: String = "", val instruction: String = "", val expectedOutput: String = "", val requiresApproval: Boolean = false)
+
+
+@Serializable
+data class SummarizeResponse(val message: ChatMessage? = null)
