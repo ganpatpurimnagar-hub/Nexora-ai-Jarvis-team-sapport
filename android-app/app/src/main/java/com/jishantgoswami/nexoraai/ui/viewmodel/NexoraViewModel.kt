@@ -611,7 +611,7 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     _uiState.value.activeConversationId
                 }
-                val nextMsgs = nextActive?.let { runCatching { api.getMessages(it).messages }.getOrElse { db.loadMessages(it) } }.orEmpty()
+                val nextMsgs = nextActive?.let { nextId -> runCatching { api.getMessages(nextId).messages }.getOrElse { db.loadMessages(nextId) } }.orEmpty()
                 _uiState.update {
                     it.copy(
                         conversations = remaining,
@@ -849,6 +849,9 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             )
                         }
+                    }
+                    is StreamEvent.TaskCompleted -> {
+                        _uiState.update { cur -> cur.copy(tasks = cur.tasks.map { task -> if (task.id == event.task.id) event.task else task }) }
                     }
                     is StreamEvent.AssistantError -> {
                         _uiState.update { cur ->
