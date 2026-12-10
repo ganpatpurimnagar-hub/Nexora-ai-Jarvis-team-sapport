@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
                 name = name,
                 path = name,
                 content = content,
-                size = bytes.size.toLong()
+                size = bytes.size
             )
         }.getOrNull()
     }
