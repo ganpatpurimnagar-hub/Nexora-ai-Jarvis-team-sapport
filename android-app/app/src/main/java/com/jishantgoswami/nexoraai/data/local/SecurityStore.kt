@@ -17,6 +17,11 @@ class SecurityStore(context: Context) {
     )
 
     fun getBackendUrl(): String = preferences.getString(KEY_BACKEND_URL, "").orEmpty()
+    fun getDefaultCloudRunUrl(): String = com.jishantgoswami.nexoraai.BuildConfig.DEFAULT_CLOUD_RUN_URL
+    fun resetBackendUrlToDefault() { preferences.edit().putString(KEY_BACKEND_URL, getDefaultCloudRunUrl()).apply() }
+    fun getApiToken(): String = preferences.getString(KEY_API_TOKEN, "").orEmpty()
+    fun setApiToken(token: String) { preferences.edit().putString(KEY_API_TOKEN, token.trim()).apply() }
+    fun isEncryptedStorageActive(): Boolean = true
     fun setBackendUrl(url: String) { preferences.edit().putString(KEY_BACKEND_URL, validateBackendUrl(url).getOrThrow()).apply() }
     fun isLocalPinEnabled(): Boolean = preferences.getBoolean(KEY_PIN_ENABLED, false)
     fun setLocalPin(pin: String): Result<Unit> {
@@ -43,6 +48,7 @@ class SecurityStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "nexora_secure_preferences"
         private const val KEY_BACKEND_URL = "backend_url"
+        private const val KEY_API_TOKEN = "api_token"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_AUTO_SPEAK = "auto_speak"
