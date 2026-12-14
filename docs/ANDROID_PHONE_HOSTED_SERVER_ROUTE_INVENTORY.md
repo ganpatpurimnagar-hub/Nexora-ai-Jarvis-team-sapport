@@ -5,7 +5,7 @@ Purpose: estimate the Kotlin server migration surface. This is a static route in
 
 ## Route count
 
-There are 59 Express route declarations in `server.ts`, including the final web-app fallback. The Android-hosted server must preserve the API contract consumed by `NexoraApiClient.kt`; it must not blindly expose every administrative route to LAN clients.
+The first pass found 59 route-registration statements directly in `server.ts` (including the final web-app fallback). A second pass found another 15 registrations in `server/github.ts`, which are attached through `registerGitHubRoutes(app)` at startup. One registration handles two OAuth callback paths. Therefore the first-pass list below was incomplete; use the additional GitHub group below when estimating migration scope. The Android-hosted server must preserve the API contract consumed by `NexoraApiClient.kt`; it must not blindly expose every administrative route to LAN clients.
 
 ## Route groups
 
@@ -21,7 +21,7 @@ There are 59 Express route declarations in `server.ts`, including the final web-
 | Files, diagnostics and patches | `POST /api/files/diagnostics`, `GET/POST /api/files`, `DELETE /api/files/:id`, `POST /api/files/android-audit`, `GET /api/files/export`, `POST /api/files/propose-patch`, `POST /api/patches/:id/approve`, `POST /api/patches/:id/reject` |
 | Memory | `GET/POST /api/memory`, `PUT/DELETE /api/memory/:id`, `GET /api/memory/export` |
 | Support team | `GET/POST /api/support-team/tasks`, `POST /api/support-team/tasks/:id/clarify`, `POST /api/support-team/tasks/:id/approve-plan`, `POST /api/support-team/tasks/:id/commit`, `DELETE /api/support-team/tasks/:id` |
-| Downloads | `GET /api/download/android-app.zip`, `GET /api/download/project.zip` |
+| GitHub and audit (registered by `server/github.ts`) | `GET /api/github/status`, `GET /api/audit`, `GET /api/github/auth/url`, `GET /api/github/repos`, `GET /api/github/branches`, `GET /api/github/tree`, `POST /api/github/connect-pat`, `POST /api/github/disconnect`, `PUT /api/github/config`, `POST /api/github/import`, `POST /api/github/import-file`, `POST /api/github/prepare-commit`, `GET /api/github/builds`, `POST /api/github/builds/dispatch`; OAuth callback is served at `GET /auth/callback` and `/auth/callback/` |\n| Downloads | `GET /api/download/android-app.zip`, `GET /api/download/project.zip` |
 
 ## Migration risks requiring dedicated tests
 
@@ -34,3 +34,10 @@ There are 59 Express route declarations in `server.ts`, including the final web-
 ## Next engineering step
 
 Map the Android client's actual `NexoraApiClient` calls to this inventory, then prioritize the smallest complete API subset needed for a second phone to authenticate, read health, and perform a persisted read/write operation. Add parity tests before expanding to AI streaming and GitHub operations.
+
+
+## Additional integration detail
+
+The GitHub routes are not declared inline in `server.ts`; that file imports `registerGitHubRoutes` from `server/github.ts` and invokes it during server setup. A route audit that scans only `server.ts` will miss GitHub operations. The Android client also calls these GitHub endpoints, so the Kotlin port must account for them or explicitly disable the corresponding UI with a clear unsupported status until parity is implemented.
+
+The Android client uses interpolated path segments for IDs and query parameters. The migration test should compare normalized route templates (for example `/api/tasks/:id/execute`) rather than searching only for literal string matches in the Kotlin source.
