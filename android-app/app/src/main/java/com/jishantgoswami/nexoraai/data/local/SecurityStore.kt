@@ -5,6 +5,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.net.URI
 import java.security.MessageDigest
+import java.security.SecureRandom
+import android.util.Base64
 
 /** Stores local settings and an optional PIN; never stores provider API keys. */
 class SecurityStore(context: Context) {
@@ -29,6 +31,28 @@ class SecurityStore(context: Context) {
     fun getDefaultCloudRunUrl(): String = com.jishantgoswami.nexoraai.BuildConfig.DEFAULT_CLOUD_RUN_URL
     fun resetBackendUrlToDefault() { preferences.edit().putString(KEY_BACKEND_URL, getDefaultCloudRunUrl()).apply() }
     fun getApiToken(): String = preferences.getString(KEY_API_TOKEN, "").orEmpty()
+
+    /** A random per-install LAN credential, stored only in encrypted preferences. */
+    @Synchronized
+    fun getOrCreatePhoneServerToken(): String {
+        preferences.getString(KEY_PHONE_SERVER_TOKEN, null)?.let { return it }
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val token = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        preferences.edit().putString(KEY_PHONE_SERVER_TOKEN, token).apply()
+        return token
+    }
+
+    fun rotatePhoneServerToken(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val token = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        preferences.edit().putString(KEY_PHONE_SERVER_TOKEN, token).apply()
+        return token
+    }
+
+    fun verifyPhoneServerToken(candidate: String): Boolean {
+        val expected = preferences.getString(KEY_PHONE_SERVER_TOKEN, null) ?: return false
+        return MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), candidate.toByteArray(Charsets.UTF_8))
+    }
     fun setApiToken(token: String) { preferences.edit().putString(KEY_API_TOKEN, token.trim()).apply() }
     fun isEncryptedStorageActive(): Boolean = true
     fun setBackendUrl(url: String) { preferences.edit().putString(KEY_BACKEND_URL, validateBackendUrl(url).getOrThrow()).apply() }
@@ -58,6 +82,7 @@ class SecurityStore(context: Context) {
         private const val PREFS_NAME = "nexora_secure_preferences"
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_API_TOKEN = "api_token"
+        private const val KEY_PHONE_SERVER_TOKEN = "phone_server_token"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_AUTO_SPEAK = "auto_speak"
