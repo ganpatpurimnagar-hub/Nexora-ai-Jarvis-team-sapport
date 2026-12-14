@@ -144,7 +144,9 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
             apiTokenConfigured = store.getApiToken().isNotBlank(),
             encryptedStorageActive = store.isEncryptedStorageActive(),
             pinEnabled = store.isLocalPinEnabled(),
-            pinLocked = store.isLocalPinEnabled(),
+            // Keep the app's main screen accessible; PIN remains an optional local setting,
+            // but it must not block startup or require a separate unlock screen.
+            pinLocked = false,
             autoSpeak = store.isAutoSpeakEnabled(),
             speechRate = store.getSpeechRate(),
             chatMode = if (store.isJarvisBridgeEnabled()) ChatMode.JARVIS else ChatMode.SINGLE,
