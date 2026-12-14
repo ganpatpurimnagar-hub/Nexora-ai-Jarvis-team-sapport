@@ -64,14 +64,31 @@ jobs:
 
       - name: Build production container
         run: docker build --tag nexora-backend:ci .
-      - name: Probe the preconfigured Cloud Run backend
-        continue-on-error: true
+
+      # A green CI run must mean the deployed service is actually healthy.
+      # Follow redirects, then reject HTML/login/preview pages instead of
+      # silently treating them as a successful backend deployment.
+      - name: Verify deployed Cloud Run backend health
         env:
           NEXORA_BACKEND_URL: https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app
         run: |
-          if ! curl --fail --silent --show-error --max-time 60 "$NEXORA_BACKEND_URL/api/health" --output /tmp/nexora-health.json; then
-            echo "::warning::The preconfigured Cloud Run backend did not return a successful health response. APK URL auto-configuration is in place, but the hosted service still needs deployment or repair."
-            exit 0
-          fi
-          cat /tmp/nexora-health.json
-          node -e 'const h=require("/tmp/nexora-health.json"); if (h.ok !== true || h.database !== "ok") { console.error("Backend health is degraded:", h); process.exit(1); }'
+          set -euo pipefail
+          curl --location --fail --silent --show-error --max-time 60 \
+            --header "Accept: application/json" \
+            "$NEXORA_BACKEND_URL/api/health" \
+            --output /tmp/nexora-health.json
+          node --input-type=commonjs -e '
+            const fs = require("node:fs");
+            let h;
+            try {
+              h = JSON.parse(fs.readFileSync("/tmp/nexora-health.json", "utf8"));
+            } catch {
+              console.error("Backend health endpoint returned non-JSON content.");
+              process.exit(1);
+            }
+            if (h.ok !== true || h.database !== "ok") {
+              console.error("Backend health is not ready:", h);
+              process.exit(1);
+            }
+            console.log("Backend health verified:", h.status, "database:", h.database);
+          '
