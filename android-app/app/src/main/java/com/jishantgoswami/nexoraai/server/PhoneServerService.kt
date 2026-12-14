@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.jishantgoswami.nexoraai.data.local.SecurityStore
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
 
@@ -43,7 +44,7 @@ class PhoneServerService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         runCatching {
-            LocalHealthServer(PORT).also {
+            LocalHealthServer(PORT, SecurityStore(applicationContext).getOrCreatePhoneServerToken()).also {
                 it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 httpServer = it
             }
@@ -87,13 +88,24 @@ class PhoneServerService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
 
-    private class LocalHealthServer(port: Int) : NanoHTTPD(port) {
+    private class LocalHealthServer(port: Int, private val accessToken: String) : NanoHTTPD(port) {
         override fun serve(session: IHTTPSession): Response {
             if (session.method != Method.GET || session.uri != "/api/phone/health") {
                 return newFixedLengthResponse(
                     Response.Status.NOT_FOUND,
                     MIME_PLAINTEXT,
                     "Not found"
+                )
+            }
+            val supplied = session.headers["authorization"]
+                ?.removePrefix("Bearer ")
+                ?.trim()
+                .orEmpty()
+            if (!constantTimeEquals(accessToken, supplied)) {
+                return newFixedLengthResponse(
+                    Response.Status.UNAUTHORIZED,
+                    "application/json; charset=utf-8",
+                    JSONObject().put("ok", false).put("error", "unauthorized").toString()
                 )
             }
             val body = JSONObject()
@@ -108,6 +120,12 @@ class PhoneServerService : Service() {
                 body
             )
         }
+
+        private fun constantTimeEquals(expected: String, actual: String): Boolean =
+            java.security.MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                actual.toByteArray(Charsets.UTF_8)
+            )
     }
 
     companion object {
