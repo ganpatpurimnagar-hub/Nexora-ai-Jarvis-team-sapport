@@ -1,0 +1,67 @@
+name: Backend Verify & Container Build
+
+on:
+  push:
+    branches:
+      - main
+      - 'repair/**'
+    paths:
+      - 'server/**'
+      - 'server.ts'
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+      - '.github/workflows/backend-verify.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'server.ts'
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+      - '.github/workflows/backend-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: TypeScript validation
+        run: npm run lint
+
+      - name: Backend security and API tests
+        run: npm run test:backend
+
+      - name: Build web frontend
+        run: npm run build
+
+      - name: Build production server bundle
+        run: npm run build:server
+
+      - name: Build production container
+        run: docker build --tag nexora-backend:ci .
