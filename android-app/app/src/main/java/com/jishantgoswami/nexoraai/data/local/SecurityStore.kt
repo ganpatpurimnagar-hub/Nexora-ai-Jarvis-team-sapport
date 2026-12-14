@@ -16,7 +16,16 @@ class SecurityStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
-    fun getBackendUrl(): String = preferences.getString(KEY_BACKEND_URL, "").orEmpty()
+    /**
+     * Use the server URL baked into the build when the user has not chosen an
+     * override. This removes the first-launch URL entry step while keeping
+     * manual overrides available in Settings.
+     */
+    fun getBackendUrl(): String {
+        val saved = preferences.getString(KEY_BACKEND_URL, null).orEmpty().trim()
+        return saved.ifBlank { getDefaultCloudRunUrl().trim().trimEnd('/') }
+    }
+
     fun getDefaultCloudRunUrl(): String = com.jishantgoswami.nexoraai.BuildConfig.DEFAULT_CLOUD_RUN_URL
     fun resetBackendUrlToDefault() { preferences.edit().putString(KEY_BACKEND_URL, getDefaultCloudRunUrl()).apply() }
     fun getApiToken(): String = preferences.getString(KEY_API_TOKEN, "").orEmpty()
