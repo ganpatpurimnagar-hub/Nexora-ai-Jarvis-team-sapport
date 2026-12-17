@@ -36,6 +36,11 @@ class NexoraApiAndSecurityTest {
         assertTrue(SecurityStore.validateBackendUrl("https://127.0.0.1:3000").isFailure)
         assertTrue(SecurityStore.validateBackendUrl("https://user:pass@nexora.example.com").isFailure)
         assertTrue(SecurityStore.validateBackendUrl("").isFailure)
+        // Phone-hosted server is plain HTTP on a private LAN address today.
+        // NexoraApiClient must not be pointed at it until TLS + pairing are verified.
+        assertTrue(SecurityStore.validateBackendUrl("http://192.168.1.20:8765").isFailure)
+        assertTrue(SecurityStore.validateBackendUrl("https://192.168.1.20:8765").isFailure)
+        assertTrue(SecurityStore.validateBackendUrl("http://10.0.0.5:8765").isFailure)
     }
 
     @Test
