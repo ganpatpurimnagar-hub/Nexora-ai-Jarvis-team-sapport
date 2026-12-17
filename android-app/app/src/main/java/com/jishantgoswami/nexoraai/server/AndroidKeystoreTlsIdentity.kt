@@ -65,7 +65,7 @@ internal class AndroidKeystoreTlsIdentity(
         val generator = KeyPairGenerator.getInstance("RSA", ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
             alias,
-            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT
+            KeyProperties.PURPOSE_SIGN
         )
             .setKeySize(RSA_KEY_SIZE)
             .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
@@ -73,7 +73,6 @@ internal class AndroidKeystoreTlsIdentity(
                 KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
                 KeyProperties.SIGNATURE_PADDING_RSA_PSS
             )
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
             .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(false)
             .setCertificateSubject(X500Principal("CN=Nexora Phone Server"))
@@ -90,13 +89,14 @@ internal class AndroidKeystoreTlsIdentity(
         val certificate = entry.certificate as? X509Certificate
             ?: throw IllegalStateException("Android Keystore did not create an X.509 certificate.")
         certificate.checkValidity()
-        return Identity(entry.privateKey, certificate, CertificateFingerprint.sha256(certificate))
+        return Identity(alias, entry.privateKey, certificate, CertificateFingerprint.sha256(certificate))
     }
 
     private fun loadKeyStore(): KeyStore =
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
     internal data class Identity(
+        val alias: String,
         val privateKey: java.security.PrivateKey,
         val certificate: X509Certificate,
         val sha256Fingerprint: String
