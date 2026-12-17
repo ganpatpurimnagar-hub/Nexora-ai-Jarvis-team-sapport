@@ -2,6 +2,9 @@ package com.jishantgoswami.nexoraai.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -12,6 +15,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jishantgoswami.nexoraai.NexoraApp
 import com.jishantgoswami.nexoraai.data.local.SecurityStore
+import com.jishantgoswami.nexoraai.server.LanAddressProvider
+import com.jishantgoswami.nexoraai.server.PhoneServerService
 import com.jishantgoswami.nexoraai.data.model.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -65,6 +70,8 @@ data class NexoraUiState(
     val encryptedStorageActive: Boolean = false,
     val serverHealthy: Boolean = false,
     val healthInfo: HealthResponse? = null,
+    val phoneServerRunning: Boolean = false,
+    val phoneServerAddresses: List<String> = emptyList(),
     val lastSyncedAt: String? = null,
     val offlineBypassSetup: Boolean = false,
     val pinEnabled: Boolean = false,
@@ -144,7 +151,8 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
             apiTokenConfigured = store.getApiToken().isNotBlank(),
             encryptedStorageActive = store.isEncryptedStorageActive(),
             pinEnabled = store.isLocalPinEnabled(),
-            // PIN remains optional in Settings; it must not block the main app screen.
+            // Keep the app's main screen accessible; PIN remains an optional local setting,
+            // but it must not block startup or require a separate unlock screen.
             pinLocked = false,
             autoSpeak = store.isAutoSpeakEnabled(),
             speechRate = store.getSpeechRate(),
@@ -162,6 +170,23 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
     private val connectivityManager =
         application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
+    private val phoneServerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != PhoneServerService.ACTION_STATUS) return
+            val running = intent.getBooleanExtra(PhoneServerService.EXTRA_RUNNING, false)
+            val error = intent.getStringExtra(PhoneServerService.EXTRA_ERROR).orEmpty()
+            val addresses = if (running) LanAddressProvider.privateIpv4Addresses() else emptyList()
+            _uiState.update {
+                it.copy(
+                    phoneServerRunning = running,
+                    phoneServerAddresses = addresses,
+                    statusBanner = if (running) "Nexora phone server is running on this Wi-Fi network." else null,
+                    errorBanner = error.ifBlank { null }
+                )
+            }
+        }
+    }
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             _uiState.update { it.copy(isOnline = true) }
@@ -175,6 +200,9 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
     init {
         _uiState.update { it.copy(isOnline = checkCurrentConnectivity()) }
         registerNetworkMonitor()
+        registerPhoneServerReceiver()
+        // Ask the running service for its real listener state after the receiver is ready.
+        runCatching { PhoneServerService.queryStatus(app) }
         initTextToSpeech()
         loadOfflineCache()
         if (store.getBackendUrl().isNotBlank() && _uiState.value.isOnline) {
@@ -244,6 +272,44 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
                 lastSyncedAt = db.getLastSyncedAt()
             )
         }
+    }
+
+    private fun registerPhoneServerReceiver() {
+        val filter = IntentFilter(PhoneServerService.ACTION_STATUS)
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                app,
+                phoneServerReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
+    }
+
+    fun startPhoneServer() {
+        runCatching { PhoneServerService.start(app) }
+            .onSuccess {
+                _uiState.update { it.copy(errorBanner = null, statusBanner = "Starting Nexora phone server…") }
+            }
+            .onFailure { error ->
+                _uiState.update { it.copy(errorBanner = error.message ?: "Could not start the phone server.") }
+            }
+    }
+
+    fun stopPhoneServer() {
+        runCatching { PhoneServerService.stop(app) }
+            .onSuccess {
+                _uiState.update {
+                    it.copy(
+                        phoneServerRunning = false,
+                        phoneServerAddresses = emptyList(),
+                        statusBanner = "Nexora phone server stopped."
+                    )
+                }
+            }
+            .onFailure { error ->
+                _uiState.update { it.copy(errorBanner = error.message ?: "Could not stop the phone server.") }
+            }
     }
 
     fun clearBanners() {
@@ -1747,5 +1813,6 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
         taskPollJob?.cancel()
         tts?.shutdown()
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        runCatching { app.unregisterReceiver(phoneServerReceiver) }
     }
 }

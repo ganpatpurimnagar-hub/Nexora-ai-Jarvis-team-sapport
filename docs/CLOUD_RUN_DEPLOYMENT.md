@@ -83,3 +83,32 @@ After Cloud Run prints the HTTPS service URL (e.g. `https://nexora-ai-backend-xx
 | `POST /api/workspace/plan`, `POST /api/workspace/run-step`, `POST /api/workspace/cancel/:runId` | Multi-AI workspace planner & runner | Yes (`aiLimiter`) |
 | `GET /api/audit` | Action & security audit log | No |
 | `GET /api/download/android-app.zip`, `GET /api/download/project.zip` | Source bundle downloads | Yes (`zipLimiter`) |
+
+---
+
+## Known deployed-URL failure (verified 2026-12-17)
+
+The CI probe currently targets:
+
+`https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app/api/health`
+
+Live probing of that host shows:
+
+1. HTTP **302** with `content-type: text/html`
+2. `Location: /__cookie_check.html?return_url=.../api/health`
+3. Response body is an nginx/AI Studio **cookie-check HTML page**, not the Express JSON health payload
+4. Following redirects still yields HTML (Google AI Studio iframe cookie gate), never `{"ok":true,"database":"ok",...}`
+
+**Root cause:** the configured URL is **not** a deployment of this repository’s `Dockerfile` / `server.ts`. It is an AI Studio (or AI Studio-proxied) front door that intercepts all paths with a cookie auth flow.
+
+**What is correct in this repo:** `GET /api/health` in `server.ts` returns JSON and is exempt from bearer auth. That route works when this container is actually running.
+
+**Required fix (operations, not app code):**
+
+1. Deploy **this** repository with the included `Dockerfile` to a **new** Cloud Run service (do not reuse the `ais-dev-...` AI Studio URL).
+2. Set `GEMINI_API_KEY` (and optionally `NEXORA_API_TOKEN`, `ENCRYPTION_SECRET`) via Secret Manager.
+3. Confirm `curl -sS https://YOUR_NEW_SERVICE.run.app/api/health` returns JSON with `"ok": true`.
+4. Update `.github/workflows/backend-verify.yml` `NEXORA_BACKEND_URL` and Android default/settings URL to the new service.
+5. Do not treat HTML 302 from the old URL as an application bug in `server.ts`.
+
+Until a real Nexora container is deployed, Android chat against Cloud Run will fail at the network/auth layer regardless of APK quality.
