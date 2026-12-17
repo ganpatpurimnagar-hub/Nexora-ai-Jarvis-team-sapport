@@ -64,14 +64,38 @@ jobs:
 
       - name: Build production container
         run: docker build --tag nexora-backend:ci .
+
       - name: Probe the preconfigured Cloud Run backend
         continue-on-error: true
         env:
           NEXORA_BACKEND_URL: https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app
         run: |
-          if ! curl --fail --silent --show-error --max-time 60 "$NEXORA_BACKEND_URL/api/health" --output /tmp/nexora-health.json; then
-            echo "::warning::The preconfigured Cloud Run backend did not return a successful health response. APK URL auto-configuration is in place, but the hosted service still needs deployment or repair."
+          if ! probe_meta="$(curl --silent --show-error --max-time 60 \
+            --dump-header /tmp/nexora-health.headers \
+            --output /tmp/nexora-health.json \
+            --write-out '%{http_code}|%{content_type}' \
+            "$NEXORA_BACKEND_URL/api/health")"; then
+            echo "::warning::Cloud Run health request failed at the transport layer. The hosted backend still needs investigation."
             exit 0
           fi
-          cat /tmp/nexora-health.json
-          node -e 'const h=require("/tmp/nexora-health.json"); if (h.ok !== true || h.database !== "ok") { console.error("Backend health is degraded:", h); process.exit(1); }'
+
+          http_code="${probe_meta%%|*}"
+          content_type="${probe_meta#*|}"
+
+          if [ "$http_code" != "200" ]; then
+            echo "::warning::Cloud Run health endpoint returned HTTP $http_code (expected 200). Redirects and error responses are not treated as healthy."
+            exit 0
+          fi
+
+          case "$content_type" in
+            application/json*|application/*+json*) ;;
+            *)
+              echo "::warning::Cloud Run health endpoint returned unexpected content type '$content_type' (expected JSON)."
+              exit 0
+              ;;
+          esac
+
+          if ! node -e 'const fs=require("fs"); let h; try { h=JSON.parse(fs.readFileSync("/tmp/nexora-health.json","utf8")); } catch (e) { console.error("Health response was not valid JSON:", e.message); process.exit(1); } if (h.ok !== true || h.database !== "ok") { console.error("Backend health is degraded:", h); process.exit(1); } console.log("Cloud Run health check passed:", JSON.stringify({status:h.status,database:h.database,service:h.service}));'; then
+            echo "::warning::Cloud Run returned HTTP 200, but its health JSON did not confirm a healthy database."
+            exit 0
+          fi
