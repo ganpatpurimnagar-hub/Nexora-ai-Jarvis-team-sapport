@@ -47,4 +47,22 @@ Allow the Nexora Android app to optionally host its backend on the current phone
 
 ## Current implementation status
 
-Not implemented yet: embedded server, backend route port, server database migration, foreground service, pairing, LAN discovery, remote tunnel, Server Control UI, and multi-device tests. This document is a migration plan, not a claim that phone hosting works.
+Partially implemented on `feature/android-phone-hosted-server`:
+
+- A user-started Android foreground service hosts a NanoHTTPD listener on port 8765.
+- The only enabled route is `GET /api/phone/health`; it explicitly reports `apiReady: false`.
+- Settings currently provides Start/Stop controls and displays detected private IPv4 health URLs.
+- The foreground notification includes a Stop Server action.
+- Service status and startup errors are broadcast to the app UI.
+- A LAN-address provider has unit tests.
+
+Not implemented or not verified yet:
+
+- Authenticated device pairing, per-request authorization, token revocation, and rate limiting.
+- The Nexora application API routes and compatible streaming behavior.
+- A dedicated server database schema and migration from the Node.js `better-sqlite3` database.
+- LAN interface binding restrictions beyond the current NanoHTTPD listener behavior.
+- Reliable state restoration after app recreation, uptime/client metrics, and network-change handling.
+- Two-physical-device testing, hotspot testing, process-death/reboot testing, and full acceptance testing.
+
+The phone-hosted feature is currently a health-check prototype, not a replacement for the Cloud Run backend. Keep the feature branch unmerged until security, API parity, persistence, and device-level acceptance criteria are met.
