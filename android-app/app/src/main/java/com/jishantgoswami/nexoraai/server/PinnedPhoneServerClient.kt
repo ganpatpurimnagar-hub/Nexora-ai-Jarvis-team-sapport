@@ -3,6 +3,7 @@ package com.jishantgoswami.nexoraai.server
 import okhttp3.OkHttpClient
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
@@ -21,7 +22,7 @@ internal object PinnedPhoneServerClient {
         require(CertificateFingerprint.matches(expectedFingerprint, expectedFingerprint)) {
             "A valid SHA-256 certificate fingerprint is required."
         }
-        val normalizedPin = expectedFingerprint.replace(":", "").lowercase()
+        val normalizedPin = expectedFingerprint.replace(":", "").lowercase(Locale.ROOT)
         val trustManager = PinnedTrustManager(normalizedPin)
         val sslContext = SSLContext.getInstance(TLS_PROTOCOL).apply {
             init(null, arrayOf(trustManager), null)
