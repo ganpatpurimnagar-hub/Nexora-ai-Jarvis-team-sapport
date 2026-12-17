@@ -150,6 +150,65 @@ fun SettingsScreen(
             }
         }
 
+        // User-controlled local phone-hosted server (health endpoint only for now)
+        item {
+            Surface(
+                color = NexoraColors.Surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, NexoraColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Phone-Hosted Server", color = NexoraColors.TextPrimary, fontWeight = FontWeight.Bold)
+                        StatusTag(
+                            text = if (state.phoneServerRunning) "Running" else "Stopped",
+                            color = if (state.phoneServerRunning) NexoraColors.Neon else NexoraColors.TextMuted
+                        )
+                    }
+                    Text(
+                        "Start a local listener on this phone. For now it exposes only a health check, not Nexora chat or backend APIs. Keep this feature off when you do not need it.",
+                        color = NexoraColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                    if (state.phoneServerRunning) {
+                        if (state.phoneServerAddresses.isEmpty()) {
+                            Text("Server started, but no private Wi-Fi IPv4 address was detected.", color = NexoraColors.Amber, fontSize = 12.sp)
+                        } else {
+                            Text("Open from another device on the same Wi-Fi:", color = NexoraColors.TextMuted, fontSize = 12.sp)
+                            state.phoneServerAddresses.forEach { address ->
+                                Text(
+                                    "http://$address:${com.jishantgoswami.nexoraai.server.PhoneServerService.PORT}/api/phone/health",
+                                    color = NexoraColors.Neon,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.startPhoneServer() },
+                            enabled = !state.phoneServerRunning,
+                            colors = ButtonDefaults.buttonColors(containerColor = NexoraColors.Neon, contentColor = NexoraColors.Canvas)
+                        ) {
+                            Text("Start Server", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.stopPhoneServer() },
+                            enabled = state.phoneServerRunning
+                        ) {
+                            Text("Stop Server", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         // Quick Search & Web Tools (Moved cleanly to Settings per spec)
         item {
             Surface(
