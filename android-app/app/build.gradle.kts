@@ -21,12 +21,14 @@ android {
             useSupportLibrary = true
         }
 
+        // Do not bake the AI Studio cookie-gate host into the APK.
+        // Pass -PNEXORA_CLOUD_RUN_URL=https://YOUR_REAL_SERVICE.run.app after a real deploy.
         val cloudRunUrl = (project.findProperty("NEXORA_CLOUD_RUN_URL") as? String)
             ?.trim()
             ?.trimEnd('/')
             ?.replace("\"", "")
             ?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: "https://ais-dev-75ls6wk2jdp7z2ed2gmanq-456759311556.asia-east1.run.app"
+            ?: ""
         buildConfigField("String", "DEFAULT_CLOUD_RUN_URL", "\"$cloudRunUrl\"")
     }
 
