@@ -55,7 +55,7 @@ internal class AndroidKeystoreTlsIdentity(
             "TLS identity key algorithm is unsupported; rotation is required."
         }
         certificate.checkValidity()
-        return Identity(entry.privateKey, certificate, CertificateFingerprint.sha256(certificate))
+        return Identity(alias, entry.privateKey, certificate, CertificateFingerprint.sha256(certificate))
     }
 
     private fun generateIdentity(keyStore: KeyStore): Identity {
