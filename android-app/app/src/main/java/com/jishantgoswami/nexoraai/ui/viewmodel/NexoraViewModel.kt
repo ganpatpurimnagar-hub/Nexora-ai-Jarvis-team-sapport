@@ -201,6 +201,8 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isOnline = checkCurrentConnectivity()) }
         registerNetworkMonitor()
         registerPhoneServerReceiver()
+        // Ask the running service for its real listener state after the receiver is ready.
+        runCatching { PhoneServerService.queryStatus(app) }
         initTextToSpeech()
         loadOfflineCache()
         if (store.getBackendUrl().isNotBlank() && _uiState.value.isOnline) {
