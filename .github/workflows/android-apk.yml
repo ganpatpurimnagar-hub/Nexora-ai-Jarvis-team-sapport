@@ -50,18 +50,29 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Bootstrap Gradle Wrapper Jar
+        run: |
+          mkdir -p gradle/wrapper
+          JAR="gradle/wrapper/gradle-wrapper.jar"
+          if [ ! -s "$JAR" ]; then
+            echo "Downloading gradle-wrapper.jar..."
+            curl -fsSL -o "$JAR" "https://github.com/gradle/gradle/raw/v8.10.2/gradle/wrapper/gradle-wrapper.jar"
+            test -s "$JAR"
+          fi
+          chmod +x gradlew 2>/dev/null || true
+          ls -lh gradle/wrapper/ "$JAR" || true
+
       - name: Verify Android Manifest & Security Flags
         working-directory: .
         run: |
           test -f android-app/app/src/main/AndroidManifest.xml
           grep -q 'android:usesCleartextTraffic="false"' android-app/app/src/main/AndroidManifest.xml
           grep -q 'applicationId = "com.jishantgoswami.nexoraai"' android-app/app/build.gradle.kts
-          test -f android-app/gradle/wrapper/gradle-wrapper.jar
-          test -x android-app/gradlew || test -f android-app/gradlew
 
       - name: Run Android Lint
         run: |
-          if [ -x ./gradlew ]; then
+          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
+            chmod +x ./gradlew
             ./gradlew :app:lintDebug --no-daemon
           else
             gradle :app:lintDebug --no-daemon
@@ -69,7 +80,8 @@ jobs:
 
       - name: Run Unit Tests
         run: |
-          if [ -x ./gradlew ]; then
+          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
+            chmod +x ./gradlew
             ./gradlew :app:testDebugUnitTest --no-daemon
           else
             gradle :app:testDebugUnitTest --no-daemon
@@ -77,7 +89,8 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          if [ -x ./gradlew ]; then
+          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
+            chmod +x ./gradlew
             ./gradlew :app:assembleDebug --no-daemon
           else
             gradle :app:assembleDebug --no-daemon
