@@ -141,13 +141,11 @@ class PhoneServerService : Service() {
                     "Not found"
                 )
             }
-            val authorization = session.headers["authorization"].orEmpty()
-            val bearerToken = authorization
-                .takeIf { it.startsWith("Bearer ", ignoreCase = true) }
-                ?.substringAfter(' ')
-                ?.trim()
-                .orEmpty()
-            if (bearerToken.isBlank() || !securityStore.verifyPhoneServerToken(bearerToken)) {
+            val authorized = PhoneServerAuthorization.isAuthorized(
+                session.headers["authorization"],
+                securityStore::verifyPhoneServerToken
+            )
+            if (!authorized) {
                 return newFixedLengthResponse(
                     Response.Status.UNAUTHORIZED,
                     MIME_PLAINTEXT,
