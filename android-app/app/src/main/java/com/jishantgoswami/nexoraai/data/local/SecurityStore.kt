@@ -1,10 +1,12 @@
 package com.jishantgoswami.nexoraai.data.local
 
 import android.content.Context
+import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.net.URI
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 /** Stores local settings and an optional PIN; never stores provider API keys. */
 class SecurityStore(context: Context) {
@@ -80,6 +82,7 @@ class SecurityStore(context: Context) {
         private const val PREFS_NAME = "nexora_secure_preferences"
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_API_TOKEN = "api_token"
+        private const val KEY_PHONE_SERVER_TOKEN = "phone_server_token"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_AUTO_SPEAK = "auto_speak"
