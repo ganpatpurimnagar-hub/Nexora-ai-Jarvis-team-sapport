@@ -54,6 +54,8 @@ class PhoneServerService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         runCatching {
             val securityStore = (application as NexoraApp).securityStore
+            // Create a random per-install credential before accepting any LAN requests.
+            securityStore.getOrCreatePhoneServerToken()
             LocalHealthServer(PORT, securityStore).also {
                 it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 httpServer = it
