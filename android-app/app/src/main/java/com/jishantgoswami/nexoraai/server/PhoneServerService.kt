@@ -21,12 +21,14 @@ import org.json.JSONObject
  */
 class PhoneServerService : Service() {
     private var httpServer: LocalHealthServer? = null
+    private var startupError: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                startupError = null
                 stopLocalServer()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -44,6 +46,7 @@ class PhoneServerService : Service() {
             sendStatus(running = true)
             return
         }
+        startupError = null
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         runCatching {
@@ -55,7 +58,8 @@ class PhoneServerService : Service() {
         }.onFailure {
             httpServer?.stop()
             httpServer = null
-            sendStatus(running = false, error = "Could not start the local server. Check whether port $PORT is already in use.")
+            startupError = "Could not start the local server. Check whether port $PORT is already in use."
+            sendStatus(running = false, error = startupError)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -79,6 +83,7 @@ class PhoneServerService : Service() {
     override fun onDestroy() {
         httpServer?.stop()
         httpServer = null
+        sendStatus(running = false, error = startupError)
         super.onDestroy()
     }
 
