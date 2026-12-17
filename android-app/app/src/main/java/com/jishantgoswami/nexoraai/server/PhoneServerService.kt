@@ -10,6 +10,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.jishantgoswami.nexoraai.NexoraApp
+import com.jishantgoswami.nexoraai.data.local.SecurityStore
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
 
@@ -51,7 +53,8 @@ class PhoneServerService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         runCatching {
-            LocalHealthServer(PORT).also {
+            val securityStore = (application as NexoraApp).securityStore
+            LocalHealthServer(PORT, securityStore).also {
                 it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 httpServer = it
             }
@@ -119,7 +122,10 @@ class PhoneServerService : Service() {
             .build()
     }
 
-    private class LocalHealthServer(port: Int) : NanoHTTPD(port) {
+    private class LocalHealthServer(
+        port: Int,
+        private val securityStore: SecurityStore
+    ) : NanoHTTPD(port) {
         override fun serve(session: IHTTPSession): Response {
             if (session.method != Method.GET || session.uri != "/api/phone/health") {
                 return newFixedLengthResponse(
@@ -128,6 +134,23 @@ class PhoneServerService : Service() {
                     "Not found"
                 )
             }
+            val authorization = session.headers["authorization"].orEmpty()
+            val bearerToken = authorization
+                .takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+                ?.substringAfter(' ')
+                ?.trim()
+                .orEmpty()
+            if (bearerToken.isBlank() || !securityStore.verifyPhoneServerToken(bearerToken)) {
+                return newFixedLengthResponse(
+                    Response.Status.UNAUTHORIZED,
+                    MIME_PLAINTEXT,
+                    "Unauthorized"
+                ).apply {
+                    addHeader("WWW-Authenticate", "Bearer")
+                    addHeader("Cache-Control", "no-store")
+                }
+            }
+
             val body = JSONObject()
                 .put("ok", true)
                 .put("service", "nexora-phone-host")
@@ -138,7 +161,9 @@ class PhoneServerService : Service() {
                 Response.Status.OK,
                 "application/json; charset=utf-8",
                 body
-            )
+            ).apply {
+                addHeader("Cache-Control", "no-store")
+            }
         }
 
     }
