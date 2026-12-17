@@ -56,21 +56,41 @@ jobs:
           test -f android-app/app/src/main/AndroidManifest.xml
           grep -q 'android:usesCleartextTraffic="false"' android-app/app/src/main/AndroidManifest.xml
           grep -q 'applicationId = "com.jishantgoswami.nexoraai"' android-app/app/build.gradle.kts
+          test -f android-app/gradle/wrapper/gradle-wrapper.jar
+          test -x android-app/gradlew || test -f android-app/gradlew
 
       - name: Run Android Lint
-        run: gradle :app:lintDebug --no-daemon
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew :app:lintDebug --no-daemon
+          else
+            gradle :app:lintDebug --no-daemon
+          fi
 
       - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew :app:testDebugUnitTest --no-daemon
+          else
+            gradle :app:testDebugUnitTest --no-daemon
+          fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          if [ -x ./gradlew ]; then
+            ./gradlew :app:assembleDebug --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
 
       - name: Verify Non-Empty APK Output
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK_PATH"
           ls -lh "$APK_PATH"
+          if command -v aapt >/dev/null 2>&1; then
+            aapt dump badging "$APK_PATH" | head -5 || true
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
