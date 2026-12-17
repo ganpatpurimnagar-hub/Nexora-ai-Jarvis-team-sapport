@@ -163,7 +163,11 @@ class PhoneServerService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, PhoneServerService::class.java))
+            // Route every user-initiated stop through the service's explicit STOP
+            // command so foreground state and socket shutdown follow one lifecycle path.
+            context.startService(
+                Intent(context, PhoneServerService::class.java).setAction(ACTION_STOP)
+            )
         }
     }
 }
