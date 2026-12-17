@@ -55,10 +55,13 @@ Partially implemented on `feature/android-phone-hosted-server`:
 - The foreground notification includes a Stop Server action.
 - Service status and startup errors are broadcast to the app UI.
 - A LAN-address provider has unit tests.
+- The health endpoint requires a per-install random Bearer token stored in encrypted preferences; missing/invalid credentials receive HTTP 401.
+- The service supports a status query so the Settings UI can refresh actual listener state when the app is reopened; an idle service created only for a status query stops itself.
 
 Not implemented or not verified yet:
 
-- Authenticated device pairing, per-request authorization, token revocation, and rate limiting.
+- Authenticated device pairing and secure token handoff to a second device.
+- Token revocation/rotation controls in the UI and request rate limiting.
 - The Nexora application API routes and compatible streaming behavior.
 - A dedicated server database schema and migration from the Node.js `better-sqlite3` database.
 - LAN interface binding restrictions beyond the current NanoHTTPD listener behavior.
