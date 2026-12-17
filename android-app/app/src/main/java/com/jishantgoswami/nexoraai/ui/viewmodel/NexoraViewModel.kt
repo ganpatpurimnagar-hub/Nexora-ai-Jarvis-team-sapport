@@ -297,6 +297,15 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun stopPhoneServer() {
         runCatching { PhoneServerService.stop(app) }
+            .onSuccess {
+                _uiState.update {
+                    it.copy(
+                        phoneServerRunning = false,
+                        phoneServerAddresses = emptyList(),
+                        statusBanner = "Nexora phone server stopped."
+                    )
+                }
+            }
             .onFailure { error ->
                 _uiState.update { it.copy(errorBanner = error.message ?: "Could not stop the phone server.") }
             }
