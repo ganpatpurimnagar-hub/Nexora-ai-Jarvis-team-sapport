@@ -83,6 +83,7 @@ jobs:
           content_type="${probe_meta#*|}"
 
           if [ "$http_code" != "200" ]; then
+            node -e 'const fs=require("fs"); const raw=fs.readFileSync("/tmp/nexora-health.headers","utf8"); const m=raw.match(/^location:\s*(.+)$/im); if(m){ try { const u=new URL(m[1].trim(),"https://placeholder.invalid"); console.log("Redirect target (query/fragment hidden):",u.host+u.pathname); } catch { console.log("Redirect response included a Location header that could not be safely parsed."); } } else { console.log("Redirect response did not include a Location header."); }'
             echo "::warning::Cloud Run health endpoint returned HTTP $http_code (expected 200). Redirects and error responses are not treated as healthy."
             exit 0
           fi
