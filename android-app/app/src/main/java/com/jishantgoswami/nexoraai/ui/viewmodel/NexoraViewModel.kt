@@ -276,12 +276,12 @@ class NexoraViewModel(application: Application) : AndroidViewModel(application) 
     private fun registerPhoneServerReceiver() {
         val filter = IntentFilter(PhoneServerService.ACTION_STATUS)
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.registerReceiver(phoneServerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                app.registerReceiver(phoneServerReceiver, filter)
-            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                app,
+                phoneServerReceiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         }
     }
 
