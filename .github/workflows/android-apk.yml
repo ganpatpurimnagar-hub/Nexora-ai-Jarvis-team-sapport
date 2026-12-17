@@ -70,31 +70,13 @@ jobs:
           grep -q 'applicationId = "com.jishantgoswami.nexoraai"' android-app/app/build.gradle.kts
 
       - name: Run Android Lint
-        run: |
-          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:lintDebug --no-daemon
-          else
-            gradle :app:lintDebug --no-daemon
-          fi
+        run: gradle :app:lintDebug --no-daemon
 
       - name: Run Unit Tests
-        run: |
-          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:testDebugUnitTest --no-daemon
-          else
-            gradle :app:testDebugUnitTest --no-daemon
-          fi
+        run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build Debug APK
-        run: |
-          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon
-          else
-            gradle :app:assembleDebug --no-daemon
-          fi
+        run: gradle :app:assembleDebug --no-daemon
 
       - name: Verify Non-Empty APK Output
         run: |
