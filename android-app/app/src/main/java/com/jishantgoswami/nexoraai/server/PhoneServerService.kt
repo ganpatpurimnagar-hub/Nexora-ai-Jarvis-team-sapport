@@ -77,7 +77,8 @@ class PhoneServerService : Service() {
     }
 
     override fun onDestroy() {
-        stopLocalServer()
+        httpServer?.stop()
+        httpServer = null
         super.onDestroy()
     }
 
