@@ -38,7 +38,11 @@ class PhoneServerService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> startLocalServer()
-            ACTION_QUERY_STATUS -> sendStatus(running = httpServer?.isAlive == true)
+            ACTION_QUERY_STATUS -> {
+                val running = httpServer?.isAlive == true
+                sendStatus(running = running)
+                if (!running) stopSelf(startId)
+            }
             null -> return START_NOT_STICKY
             else -> return START_NOT_STICKY
         }
