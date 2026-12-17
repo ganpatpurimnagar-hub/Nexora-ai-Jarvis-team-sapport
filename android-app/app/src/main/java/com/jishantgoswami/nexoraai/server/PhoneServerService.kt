@@ -40,7 +40,10 @@ class PhoneServerService : Service() {
     }
 
     private fun startLocalServer() {
-        if (httpServer?.isAlive == true) return
+        if (httpServer?.isAlive == true) {
+            sendStatus(running = true)
+            return
+        }
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         runCatching {
@@ -48,9 +51,11 @@ class PhoneServerService : Service() {
                 it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                 httpServer = it
             }
+            sendStatus(running = true)
         }.onFailure {
             httpServer?.stop()
             httpServer = null
+            sendStatus(running = false, error = "Could not start the local server. Check whether port $PORT is already in use.")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -59,6 +64,16 @@ class PhoneServerService : Service() {
     private fun stopLocalServer() {
         httpServer?.stop()
         httpServer = null
+        sendStatus(running = false)
+    }
+
+    private fun sendStatus(running: Boolean, error: String? = null) {
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_RUNNING, running)
+                .putExtra(EXTRA_ERROR, error.orEmpty())
+        )
     }
 
     override fun onDestroy() {
@@ -115,6 +130,9 @@ class PhoneServerService : Service() {
     companion object {
         const val ACTION_START = "com.jishantgoswami.nexoraai.server.START"
         const val ACTION_STOP = "com.jishantgoswami.nexoraai.server.STOP"
+        const val ACTION_STATUS = "com.jishantgoswami.nexoraai.server.STATUS"
+        const val EXTRA_RUNNING = "running"
+        const val EXTRA_ERROR = "error"
         const val PORT = 8765
         private const val CHANNEL_ID = "nexora_phone_server"
         private const val NOTIFICATION_ID = 8765
