@@ -38,6 +38,7 @@ class PhoneServerService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> startLocalServer()
+            ACTION_QUERY_STATUS -> sendStatus(running = httpServer?.isAlive == true)
             null -> return START_NOT_STICKY
             else -> return START_NOT_STICKY
         }
@@ -173,6 +174,7 @@ class PhoneServerService : Service() {
     companion object {
         const val ACTION_START = "com.jishantgoswami.nexoraai.server.START"
         const val ACTION_STOP = "com.jishantgoswami.nexoraai.server.STOP"
+        const val ACTION_QUERY_STATUS = "com.jishantgoswami.nexoraai.server.QUERY_STATUS"
         const val ACTION_STATUS = "com.jishantgoswami.nexoraai.server.STATUS"
         const val EXTRA_RUNNING = "running"
         const val EXTRA_ERROR = "error"
@@ -187,6 +189,12 @@ class PhoneServerService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun queryStatus(context: Context) {
+            context.startService(
+                Intent(context, PhoneServerService::class.java).setAction(ACTION_QUERY_STATUS)
+            )
         }
 
         fun stop(context: Context) {
